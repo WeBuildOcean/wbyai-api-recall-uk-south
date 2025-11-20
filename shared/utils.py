@@ -1,0 +1,204 @@
+"""
+Shared utilities for Recall.ai Integration Function App
+"""
+
+import os
+import logging
+import json
+from typing import Optional, Dict, Any
+from azure.identity import DefaultAzureCredential
+from azure.keyvault.secrets import SecretClient
+from azure.cosmos import CosmosClient
+import httpx
+
+# Configure logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# Singleton instances
+_key_vault_client: Optional[SecretClient] = None
+_cosmos_client: Optional[CosmosClient] = None
+_recall_api_key: Optional[str] = None
+
+
+def get_key_vault_client() -> SecretClient:
+    """Get or create Key Vault client using Managed Identity"""
+    global _key_vault_client
+    if _key_vault_client is None:
+        vault_url = os.environ.get("KEY_VAULT_URL", "https://webuildyourai.vault.azure.net/")
+        credential = DefaultAzureCredential()
+        _key_vault_client = SecretClient(vault_url=vault_url, credential=credential)
+        logger.info(f"Key Vault client initialized: {vault_url}")
+    return _key_vault_client
+
+
+def get_secret(secret_name: str) -> str:
+    """Retrieve secret from Key Vault"""
+    try:
+        client = get_key_vault_client()
+        secret = client.get_secret(secret_name)
+        return secret.value
+    except Exception as e:
+        logger.error(f"Failed to retrieve secret {secret_name}: {e}")
+        raise
+
+
+def get_recall_api_key() -> str:
+    """Get Recall.ai API key from Key Vault"""
+    global _recall_api_key
+    if _recall_api_key is None:
+        _recall_api_key = get_secret("RECALL-API-KEY")
+    return _recall_api_key
+
+
+def get_cosmos_client() -> CosmosClient:
+    """Get or create Cosmos DB client"""
+    global _cosmos_client
+    if _cosmos_client is None:
+        conn_string = get_secret("COSMOS-CONN")
+        _cosmos_client = CosmosClient.from_connection_string(conn_string)
+        logger.info("Cosmos DB client initialized")
+    return _cosmos_client
+
+
+def get_cosmos_container(container_name: str):
+    """Get Cosmos DB container"""
+    client = get_cosmos_client()
+    database_name = os.environ.get("COSMOS_DATABASE", "recall-agent")
+    database = client.get_database_client(database_name)
+    return database.get_container_client(container_name)
+
+
+async def recall_api_request(
+    method: str,
+    endpoint: str,
+    json_data: Optional[Dict[str, Any]] = None,
+    params: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """
+    Make authenticated request to Recall.ai API
+    
+    Args:
+        method: HTTP method (GET, POST, PATCH, DELETE)
+        endpoint: API endpoint path (e.g., '/api/v1/bot')
+        json_data: Optional JSON body
+        params: Optional query parameters
+    
+    Returns:
+        JSON response as dict
+    """
+    api_key = get_recall_api_key()
+    base_url = "https://us-west-2.recall.ai"
+    url = f"{base_url}{endpoint}"
+    
+    headers = {
+        "Authorization": f"Token {api_key}",
+        "Content-Type": "application/json"
+    }
+    
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        try:
+            response = await client.request(
+                method=method,
+                url=url,
+                json=json_data,
+                params=params,
+                headers=headers
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Recall API error: {e.response.status_code} - {e.response.text}")
+            raise
+        except Exception as e:
+            logger.error(f"Recall API request failed: {e}")
+            raise
+
+
+async def fetch_meeting_metadata(bot_id: str) -> Optional[str]:
+    """
+    Fetch meeting title from Recall.ai meeting metadata
+    
+    Args:
+        bot_id: Bot ID from Recall.ai
+    
+    Returns:
+        Meeting title string or None if not available
+    """
+    try:
+        # First get bot details to find meeting_metadata ID
+        bot_details = await recall_api_request("GET", f"/api/v1/bot/{bot_id}")
+        
+        # Look for meeting_metadata in recordings
+        recordings = bot_details.get("recordings", [])
+        if not recordings:
+            return None
+        
+        # Check for meeting_metadata in first recording
+        recording = recordings[0]
+        meeting_metadata_shortcut = recording.get("media_shortcuts", {}).get("meeting_metadata")
+        
+        if not meeting_metadata_shortcut:
+            return None
+        
+        # Get the meeting_metadata ID
+        meeting_metadata_id = meeting_metadata_shortcut.get("id")
+        if not meeting_metadata_id:
+            return None
+        
+        # Fetch the actual metadata
+        metadata_response = await recall_api_request("GET", f"/api/v1/meeting_metadata/{meeting_metadata_id}/")
+        
+        # Extract title from the data
+        metadata_data = metadata_response.get("data", {})
+        title = metadata_data.get("title")
+        
+        return title
+        
+    except Exception as e:
+        logger.warning(f"Failed to fetch meeting metadata for bot {bot_id}: {e}")
+        return None
+
+
+def log_structured(correlation_id: str, event_type: str, data: Dict[str, Any]):
+    """
+    Log structured JSON for observability
+    
+    Args:
+        correlation_id: Unique identifier for tracing
+        event_type: Type of event (e.g., 'bot_created', 'transcript_fetched')
+        data: Additional event data
+    """
+    log_entry = {
+        "correlation_id": correlation_id,
+        "event_type": event_type,
+        "timestamp": None,  # Will be added by logging system
+        **data
+    }
+    logger.info(json.dumps(log_entry))
+
+
+async def store_log_entry(correlation_id: str, event_type: str, data: Dict[str, Any]):
+    """
+    Store log entry in Cosmos DB recall-logs container
+    
+    Args:
+        correlation_id: Partition key
+        event_type: Type of event
+        data: Event data
+    """
+    try:
+        container = get_cosmos_container("recall-logs")
+        from datetime import datetime
+        
+        log_doc = {
+            "id": f"{correlation_id}_{event_type}_{datetime.utcnow().isoformat()}",
+            "correlation_id": correlation_id,
+            "event_type": event_type,
+            "timestamp": datetime.utcnow().isoformat(),
+            **data
+        }
+        
+        container.upsert_item(log_doc)
+    except Exception as e:
+        logger.error(f"Failed to store log entry: {e}")

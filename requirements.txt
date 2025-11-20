@@ -1,0 +1,11 @@
+azure-functions
+azure-cosmos
+azure-keyvault-secrets
+azure-identity
+httpx
+pydantic
+openai
+python-dateutil
+aiohttp
+svix
+azure-servicebus
