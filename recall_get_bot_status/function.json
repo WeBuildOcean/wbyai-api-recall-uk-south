@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["get"],
-      "route": "bot/{bot_id}/status"
+      "route": "recall/bot/{bot_id}/status"
     },
     {
       "type": "http",

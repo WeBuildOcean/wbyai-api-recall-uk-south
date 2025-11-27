@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["get"],
-      "route": "extraction/{meeting_id}"
+      "route": "recall/extraction/{meeting_id}"
     },
     {
       "type": "http",

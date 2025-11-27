@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["post"],
-      "route": "calendar/oauth/init"
+      "route": "recall/calendar/oauth/init"
     },
     {
       "type": "http",

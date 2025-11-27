@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["get"],
-      "route": "calendar/events"
+      "route": "recall/calendar/events"
     },
     {
       "type": "http",

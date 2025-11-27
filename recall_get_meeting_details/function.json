@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["get"],
-      "route": "meetings/{meeting_id}"
+      "route": "recall/meetings/{meeting_id}"
     },
     {
       "type": "http",

@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["get"],
-      "route": "calendar-profiles/{user_id}"
+      "route": "recall/calendar-profiles/{user_id}"
     },
     {
       "type": "http",

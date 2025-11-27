@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["post"],
-      "route": "calendar/event/{event_id}/bot"
+      "route": "recall/calendar/event/{event_id}/bot"
     },
     {
       "type": "http",

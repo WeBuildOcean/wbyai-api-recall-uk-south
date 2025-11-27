@@ -9,7 +9,7 @@
       "methods": [
         "get"
       ],
-      "route": "completed_meetings"
+      "route": "recall/completed_meetings"
     },
     {
       "type": "http",

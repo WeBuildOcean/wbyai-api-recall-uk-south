@@ -1,7 +1,7 @@
 """
 HTTP Trigger: Handle Calendar OAuth Callback (Multi-Tenant Enterprise App)
 
-GET /api/calendar/oauth/callback?code=xxx&state=xxx
+GET /recall/calendar/oauth/callback?code=xxx&state=xxx
 
 Exchanges authorization code for tokens and creates Recall calendar integration.
 This callback receives tokens from any tenant's user who consented to our multi-tenant app.

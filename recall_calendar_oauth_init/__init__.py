@@ -1,7 +1,7 @@
 """
 HTTP Trigger: Initiate Calendar OAuth Flow (Multi-Tenant Enterprise App)
 
-POST /api/calendar/oauth/init
+POST /recall/calendar/oauth/init
 Body:
 {
     "user_id": "user@example.com",
@@ -60,7 +60,7 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         state = str(uuid.uuid4())
         
         # Fixed redirect URI for our enterprise app
-        redirect_uri = "https://recall-uksouth.azurewebsites.net/api/calendar/oauth/callback"
+        redirect_uri = "https://recall-uksouth.azurewebsites.net/recall/calendar/oauth/callback"
         
         # Store OAuth state in Cosmos DB (partition key = user_id)
         container = get_cosmos_container("recall-users")

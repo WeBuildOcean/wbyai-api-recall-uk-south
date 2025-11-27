@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["post"],
-      "route": "templates"
+      "route": "recall/templates"
     },
     {
       "type": "http",

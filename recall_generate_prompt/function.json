@@ -9,7 +9,7 @@
       "methods": [
         "post"
       ],
-      "route": "generate-prompt"
+      "route": "recall/generate-prompt"
     },
     {
       "type": "http",

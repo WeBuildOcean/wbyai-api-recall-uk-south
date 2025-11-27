@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["delete"],
-      "route": "bot/{bot_id}"
+      "route": "recall/bot/{bot_id}"
     },
     {
       "type": "http",

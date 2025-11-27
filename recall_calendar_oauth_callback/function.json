@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["get"],
-      "route": "calendar/oauth/callback"
+      "route": "recall/calendar/oauth/callback"
     },
     {
       "type": "http",

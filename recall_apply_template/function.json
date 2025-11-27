@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["post"],
-      "route": "transcript/{meeting_id}/apply-template"
+      "route": "recall/transcript/{meeting_id}/apply-template"
     },
     {
       "type": "http",

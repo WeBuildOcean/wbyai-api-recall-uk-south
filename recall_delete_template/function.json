@@ -7,7 +7,7 @@
       "direction": "in",
       "name": "req",
       "methods": ["delete"],
-      "route": "templates/{template_id}"
+      "route": "recall/templates/{template_id}"
     },
     {
       "type": "http",
