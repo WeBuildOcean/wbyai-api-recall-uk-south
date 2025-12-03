@@ -1,155 +1,273 @@
-"""
-AI extraction service using OpenAI directly (not Azure OpenAI)
+""" 
+AI extraction service using OpenAI Agents SDK
+Modeled after working Agent Builder code pattern
 """
 
 import logging
 import json
-from typing import Dict, Any, List, Optional
-from openai import OpenAI
-from shared.utils import get_secret
+import os
+from typing import Dict, Any, List
+from pydantic import BaseModel
+from agents import Agent, ModelSettings, Runner, RunConfig, trace
+from openai.types.shared.reasoning import Reasoning
 from shared.models import AITemplate
+from shared.agent_builder_workflow import run_workflow, WorkflowInput
+from azure.servicebus import ServiceBusClient, ServiceBusMessage
 
 logger = logging.getLogger(__name__)
 
+# Set OpenAI API key from environment (handles both hyphenated and underscore formats)
+if not os.environ.get("OPENAI_API_KEY"):
+    # Check for hyphenated version and set underscore version
+    openai_key = os.environ.get("OPENAI-API-KEY")
+    if openai_key:
+        os.environ["OPENAI_API_KEY"] = openai_key
+        logger.info("[AI-EXTRACTION] Set OPENAI_API_KEY from OPENAI-API-KEY environment variable")
+    else:
+        logger.warning("[AI-EXTRACTION] No OpenAI API key found in environment")
+
 
 class AIExtractionService:
-    """Service for extracting structured insights from transcripts using AI"""
+    """Service for extracting structured insights from transcripts using OpenAI Agents SDK"""
     
     def __init__(self):
-        self.client: Optional[OpenAI] = None
+        """Initialize AI extraction service"""
+        # Check for Service Bus connection (try both naming conventions)
+        self.service_bus_connection_string = os.environ.get("ServiceBusConnection") or os.environ.get("SERVICE_BUS_CONN")
+        if not self.service_bus_connection_string:
+            logger.warning("[AI-EXTRACTION] ServiceBusConnection not configured - tokenisation will be skipped")
+        else:
+            logger.info("[AI-EXTRACTION] Service Bus configured for tokenisation")
     
-    def _initialize_client(self):
-        """Initialize OpenAI client (direct, not Azure OpenAI)"""
-        if self.client is None:
-            api_key = get_secret("OPENAI-API-KEY")
-            
-            # Use OpenAI directly (not Azure OpenAI)
-            from openai import OpenAI
-            self.client = OpenAI(api_key=api_key)
-            logger.info("OpenAI client initialized")
-    
-    async def extract_insights(
+    async def extract_insights_from_preprocessed(
         self,
-        transcript_data: List[Dict[str, Any]],
+        semantic_input: Dict[str, Any],
         template: AITemplate
     ) -> Dict[str, Any]:
         """
-        Extract structured insights from transcript using AI template
+        Extract structured insights from preprocessed transcript using OpenAI Agents SDK
         
         Args:
-            transcript_data: Raw transcript from Recall.ai (list of speaker turns)
+            semantic_input: Preprocessed semantic schema with transcript and participants
             template: AI extraction template with prompt and configuration
         
         Returns:
             Extracted insights as dict
         """
         try:
-            self._initialize_client()
+            # Format preprocessed transcript to readable text
+            transcript_text = self._format_preprocessed_transcript(semantic_input)
             
-            # Convert transcript to readable text format
-            transcript_text = self._format_transcript(transcript_data)
+            # Create agent with template configuration
+            # Using None for output_type since template structure is dynamic
             
-            # Build messages
-            messages = [
-                {
-                    "role": "system",
-                    "content": "You are an expert at analyzing meeting transcripts and extracting structured information."
-                },
-                {
-                    "role": "user",
-                    "content": f"{template.prompt}\n\nTranscript:\n{transcript_text}"
-                }
-            ]
+            # Only use reasoning settings for o1 models
+            model_settings_kwargs = {"store": True}
+            if template.model.startswith("o1"):
+                model_settings_kwargs["reasoning"] = Reasoning(
+                    effort="medium",
+                    summary="auto"
+                )
             
-            # Call Azure OpenAI (no max_tokens specified - will use model default)
-            response = self.client.chat.completions.create(
+            agent = Agent(
+                name=template.template_name,
+                instructions=template.prompt,
                 model=template.model,
-                messages=messages,
-                temperature=template.temperature
+                output_type=None,  # Generic output for flexible template structure
+                model_settings=ModelSettings(**model_settings_kwargs)
             )
             
-            # Extract response content
-            content = response.choices[0].message.content
+            # Run agent with trace (matching Agent Builder pattern exactly)
+            with trace(f"extraction_{template.template_name}"):
+                result_temp = await Runner.run(
+                    agent,
+                    input=[
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "input_text",
+                                    "text": f"Transcript:\n\n{transcript_text}"
+                                }
+                            ]
+                        }
+                    ],
+                    run_config=RunConfig(
+                        trace_metadata={
+                            "__trace_source__": "ai-extraction",
+                            "template_name": template.template_name
+                        }
+                    )
+                )
             
-            # Parse response
+            # Extract output (matching Agent Builder pattern)
+            if not result_temp.final_output:
+                raise ValueError("Agent returned no output")
+            
+            # Parse output based on template format
             if template.output_format == "json":
+                # Try to get JSON output
+                if hasattr(result_temp.final_output, 'json'):
+                    output_text = result_temp.final_output.json()
+                elif hasattr(result_temp.final_output, 'model_dump'):
+                    parsed_result = result_temp.final_output.model_dump()
+                    logger.info(f"[AI-EXTRACTION] Completed for template: {template.template_name}")
+                    return parsed_result
+                else:
+                    output_text = str(result_temp.final_output)
+                
+                # Parse JSON string
                 try:
-                    result = json.loads(content)
+                    parsed_result = json.loads(output_text)
                 except json.JSONDecodeError:
                     # Try to extract JSON from markdown code blocks
-                    if "```json" in content:
-                        json_str = content.split("```json")[1].split("```")[0].strip()
-                        result = json.loads(json_str)
-                    elif "```" in content:
-                        json_str = content.split("```")[1].split("```")[0].strip()
-                        result = json.loads(json_str)
+                    if "```json" in output_text:
+                        json_str = output_text.split("```json")[1].split("```")[0].strip()
+                        parsed_result = json.loads(json_str)
+                    elif "```" in output_text:
+                        json_str = output_text.split("```")[1].split("```")[0].strip()
+                        parsed_result = json.loads(json_str)
                     else:
-                        result = {"raw_output": content}
+                        logger.warning(f"[AI-EXTRACTION] Could not parse JSON, returning raw output")
+                        parsed_result = {"raw_output": output_text}
             else:
-                result = {"output": content}
+                # Plain text output
+                if hasattr(result_temp.final_output, 'model_dump'):
+                    parsed_result = result_temp.final_output.model_dump()
+                else:
+                    output_text = str(result_temp.final_output)
+                    parsed_result = {"output": output_text}
             
-            logger.info(f"AI extraction completed for template: {template.template_name}")
-            return result
+            logger.info(f"[AI-EXTRACTION] Completed for template: {template.template_name}")
+            return parsed_result
             
         except Exception as e:
-            logger.error(f"AI extraction failed: {e}")
+            logger.error(f"[AI-EXTRACTION] Failed for template {template.template_name}: {e}", exc_info=True)
             return {"error": str(e)}
     
-    def _format_transcript(self, transcript_data: List[Dict[str, Any]]) -> str:
+    def _format_preprocessed_transcript(self, semantic_input: Dict[str, Any]) -> str:
         """
-        Convert Recall.ai transcript format to readable text
+        Convert preprocessed semantic schema to readable text
         
         Args:
-            transcript_data: List of speaker turns with words
+            semantic_input: Preprocessed semantic schema
         
         Returns:
             Formatted transcript text
         """
         lines = []
-        for turn in transcript_data:
+        transcript = semantic_input.get("transcript", [])
+        participants = semantic_input.get("participants", [])
+        
+        # Add participant information
+        if participants:
+            lines.append("PARTICIPANTS:")
+            for p in participants:
+                name = p.get("name", "Unknown")
+                role = p.get("role", "Participant")
+                email = p.get("email", "")
+                if email:
+                    lines.append(f"- {name} ({role}) <{email}>")
+                else:
+                    lines.append(f"- {name} ({role})")
+            lines.append("")  # Blank line
+        
+        # Add transcript
+        lines.append("TRANSCRIPT:")
+        for turn in transcript:
             speaker = turn.get("speaker", "Unknown")
-            words = turn.get("words", [])
-            text = " ".join([w.get("text", "") for w in words])
+            text = turn.get("text", "")
+            timestamp_start = turn.get("timestamp_start", "")
+            
             if text.strip():
-                lines.append(f"{speaker}: {text}")
+                # Include timestamp if available
+                if timestamp_start:
+                    lines.append(f"[{timestamp_start}] {speaker}: {text}")
+                else:
+                    lines.append(f"{speaker}: {text}")
         
         return "\n".join(lines)
     
-    async def extract_default_summary(
-        self,
-        transcript_data: List[Dict[str, Any]]
-    ) -> Dict[str, Any]:
+    def send_tokenisation_messages(self, messages: List[Dict[str, Any]]):
         """
-        Extract default summary when no custom template is provided
+        Send tokenisation messages to Service Bus queue
         
         Args:
-            transcript_data: Raw transcript from Recall.ai
+            messages: List of tokenisation messages to send
+        """
+        if not self.service_bus_connection_string:
+            logger.warning("[AI-EXTRACTION] ServiceBus not configured, skipping tokenisation messages")
+            return
+        
+        if not messages:
+            logger.info("[AI-EXTRACTION] No tokenisation messages to send")
+            return
+        
+        try:
+            with ServiceBusClient.from_connection_string(self.service_bus_connection_string) as client:
+                with client.get_queue_sender(queue_name="tokenisation") as sender:
+                    batch_messages = []
+                    for msg in messages:
+                        service_bus_msg = ServiceBusMessage(
+                            body=json.dumps(msg),
+                            content_type="application/json"
+                        )
+                        batch_messages.append(service_bus_msg)
+                    
+                    # Send all messages in batch
+                    sender.send_messages(batch_messages)
+                    logger.info(f"[AI-EXTRACTION] Sent {len(messages)} tokenisation messages to Service Bus")
+                    
+        except Exception as e:
+            logger.error(f"[AI-EXTRACTION] Failed to send tokenisation messages: {e}", exc_info=True)
+    
+    async def extract_from_meeting(
+        self,
+        user_id: str,
+        client_id: str,
+        meeting_id: str,
+        semantic_input: Dict[str, Any],
+        participants: List[Dict[str, str]],
+        anonymisation: bool,
+        emailsummarisation: bool
+    ) -> Dict[str, Any]:
+        """
+        Run the full meeting extraction workflow using OpenAI Agents SDK
+        
+        Args:
+            user_id: User ID
+            client_id: Client ID
+            meeting_id: Meeting ID
+            semantic_input: Preprocessed semantic schema with transcript
+            participants: List of meeting participants
+            anonymisation: Whether to anonymize PII
+            emailsummarisation: Whether to generate email summary
         
         Returns:
-            Default summary with key points, action items, and sentiment
+            Complete extraction result matching Agent Builder output structure
         """
-        default_prompt = """
-Analyze this meeting transcript and provide a structured summary in JSON format with the following fields:
-
-1. "summary": A brief 2-3 sentence overview of the meeting
-2. "key_points": List of main discussion points (max 5)
-3. "action_items": List of action items with assignee if mentioned (format: {"task": "...", "assignee": "...", "due_date": "..."})
-4. "decisions_made": List of decisions made during the meeting
-5. "sentiment": Overall sentiment (positive, neutral, or negative)
-6. "next_steps": Recommended next steps
-
-Return ONLY valid JSON, no additional text.
-"""
+        logger.info(f"[AI-EXTRACTION] Running meeting extraction for user {user_id}")
         
-        default_template = AITemplate(
-            id="default",
-            user_id="system",
-            client_id="system",
-            template_name="Default Summary",
-            prompt=default_prompt,
-            model="gpt-5-2025-08-07",
-            temperature=1.0,
-            output_format="json"
+        # Create workflow input
+        workflow_input = WorkflowInput(
+            input_as_text=json.dumps(semantic_input),
+            user_id=user_id,
+            client_id=client_id,
+            meeting_id=meeting_id,
+            anonymisation=anonymisation,
+            emailsummarisation=emailsummarisation,
+            semantic_input=json.dumps(semantic_input),
+            participants=json.dumps(participants)
         )
         
-        return await self.extract_insights(transcript_data, default_template)
+        # Run the Agent Builder workflow
+        result = await run_workflow(workflow_input)
+        
+        # Extract and send tokenisation messages
+        tokenisation_messages = result.pop("tokenisation_messages", [])
+        if tokenisation_messages:
+            logger.info(f"[AI-EXTRACTION] Sending {len(tokenisation_messages)} tokenisation messages")
+            self.send_tokenisation_messages(tokenisation_messages)
+        
+        logger.info(f"[AI-EXTRACTION] Completed meeting extraction for user {user_id}")
+        return result

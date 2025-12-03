@@ -1,0 +1,12 @@
+{
+  "scriptFile": "__init__.py",
+  "bindings": [
+    {
+      "name": "msg",
+      "type": "serviceBusTrigger",
+      "direction": "in",
+      "queueName": "recall-preprocessing",
+      "connection": "SERVICE_BUS_CONN"
+    }
+  ]
+}

@@ -41,9 +41,21 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
                 mimetype="application/json"
             )
         
-        # Return raw document as-is
+        # Build response payload matching exact format
+        response_payload = {
+            "id": extraction_doc.get("id"),
+            "meeting_id": extraction_doc.get("meeting_id"),
+            "bot_id": extraction_doc.get("bot_id"),
+            "user_id": extraction_doc.get("user_id"),
+            "client_id": extraction_doc.get("client_id"),
+            "extraction_results": extraction_doc.get("extraction_results", {}),
+            "template_id": extraction_doc.get("template_id"),
+            "template_name": extraction_doc.get("template_name"),
+            "created_at": extraction_doc.get("created_at")
+        }
+        
         return func.HttpResponse(
-            json.dumps(extraction_doc),
+            json.dumps(response_payload),
             status_code=200,
             mimetype="application/json"
         )

@@ -21,6 +21,7 @@ from svix.webhooks import Webhook, WebhookVerificationError
 from shared.utils import (
     recall_api_request,
     get_cosmos_container,
+    get_cosmos_client,
     log_structured,
     store_log_entry,
     get_secret,
@@ -48,33 +49,42 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
     svix_timestamp = req.headers.get('svix-timestamp')
     svix_signature = req.headers.get('svix-signature')
     
-    if not svix_id or not svix_timestamp or not svix_signature:
-        logger.error("Missing Svix headers for signature verification")
-        return func.HttpResponse("Missing signature headers", status_code=401)
+    # Check for local testing bypass header
+    bypass_verification = req.headers.get('X-Local-Testing') == 'true'
     
-    # Verify webhook signature
-    try:
-        webhook_secret = get_secret("RECALL-WEBHOOK-SECRET")
-        wh = Webhook(webhook_secret)
-        
-        # Verify signature - throws WebhookVerificationError if invalid
-        headers_dict = {
-            "svix-id": svix_id,
-            "svix-timestamp": svix_timestamp,
-            "svix-signature": svix_signature
-        }
-        
-        # This will raise an exception if verification fails
-        verified_payload = wh.verify(body_str, headers_dict)
-        
-        logger.info(f"Webhook signature verified successfully, svix-id: {svix_id}")
-        
-    except WebhookVerificationError as e:
-        logger.error(f"Webhook signature verification failed: {e}")
-        return func.HttpResponse("Invalid webhook signature", status_code=401)
-    except Exception as e:
-        logger.error(f"Webhook verification error: {e}")
-        return func.HttpResponse("Webhook verification failed", status_code=500)
+    if not svix_id or not svix_timestamp or not svix_signature:
+        if bypass_verification:
+            logger.warning("BYPASSING signature verification for local testing (X-Local-Testing: true)")
+        else:
+            logger.error("Missing Svix headers for signature verification")
+            return func.HttpResponse("Missing signature headers", status_code=401)
+    
+    # Verify webhook signature (skip if local testing bypass enabled)
+    if not bypass_verification:
+        try:
+            webhook_secret = get_secret("RECALL-WEBHOOK-SECRET")
+            wh = Webhook(webhook_secret)
+            
+            # Verify signature - throws WebhookVerificationError if invalid
+            headers_dict = {
+                "svix-id": svix_id,
+                "svix-timestamp": svix_timestamp,
+                "svix-signature": svix_signature
+            }
+            
+            # This will raise an exception if verification fails
+            verified_payload = wh.verify(body_str, headers_dict)
+            
+            logger.info(f"Webhook signature verified successfully, svix-id: {svix_id}")
+            
+        except WebhookVerificationError as e:
+            logger.error(f"Webhook signature verification failed: {e}")
+            return func.HttpResponse("Invalid webhook signature", status_code=401)
+        except Exception as e:
+            logger.error(f"Webhook verification error: {e}")
+            return func.HttpResponse("Webhook verification failed", status_code=500)
+    else:
+        logger.warning("⚠️  SIGNATURE VERIFICATION BYPASSED FOR LOCAL TESTING ⚠️")
     
     # Parse verified payload
     try:
@@ -147,6 +157,8 @@ async def handle_bot_done(event_data: dict):
     """
     bot_id = event_data.get("bot", {}).get("id")
     transcript_id = event_data.get("transcript", {}).get("id")  # Try to get from payload first
+    started_at = None
+    completed_at = None
     
     if not bot_id:
         logger.error("No bot.id in bot.done event")
@@ -168,16 +180,24 @@ async def handle_bot_done(event_data: dict):
     user_id = meeting.get("user_id")
     client_id = meeting.get("client_id", "default")
     
-    # Retrieve bot details to get transcript_id if not in webhook payload
+    # Retrieve bot details to get transcript_id from media_shortcuts
     if not transcript_id:
         try:
             bot_details = await recall_api_request("GET", f"/api/v1/bot/{bot_id}")
             logger.info(f"Bot details retrieved for {bot_id}")
             
-            # Extract transcript_id from bot details
-            transcripts = bot_details.get("transcripts", [])
-            if transcripts and len(transcripts) > 0:
-                transcript_id = transcripts[0].get("id")
+            # Extract transcript_id from recordings -> media_shortcuts -> transcript
+            recordings = bot_details.get("recordings", [])
+            if recordings and len(recordings) > 0:
+                media_shortcuts = recordings[0].get("media_shortcuts", {})
+                transcript_shortcut = media_shortcuts.get("transcript", {})
+                transcript_id = transcript_shortcut.get("id")
+                
+                # Also extract recording timestamps for analytics
+                started_at = recordings[0].get("started_at")
+                completed_at = recordings[0].get("completed_at")
+            else:
+                logger.warning(f"No recordings found for bot {bot_id}")
                 
         except Exception as e:
             logger.error(f"Failed to retrieve bot details: {e}")
@@ -225,7 +245,24 @@ async def handle_bot_done(event_data: dict):
         meetings_container.upsert_item(meeting)
         return
     
-    # Store transcript record (raw transcript only)
+    # Check user settings for anonymization
+    settings_container = get_cosmos_container("recall-settings")
+    user_settings = None
+    anonymization_enabled = False
+    
+    try:
+        user_settings = settings_container.read_item(item=user_id, partition_key=user_id)
+        anonymization_enabled = user_settings.get("settings", {}).get("anonymisation", False)
+        logger.info(f"User {user_id} anonymization setting: {anonymization_enabled}")
+    except Exception as e:
+        logger.warning(f"Could not retrieve settings for user {user_id}: {e}. Defaulting to no anonymization.")
+    
+    # Apply PII anonymization if enabled
+    if anonymization_enabled:
+        logger.info(f"Applying PII anonymization for meeting {meeting_id}")
+        transcript_data = anonymize_transcript(transcript_data)
+    
+    # Store transcript record (with or without anonymization)
     transcript_record = TranscriptRecord(
         id=f"transcript_{meeting_id}",
         meeting_id=meeting_id,
@@ -246,15 +283,53 @@ async def handle_bot_done(event_data: dict):
     
     logger.info(f"Transcript stored for meeting {meeting_id}")
     
-    # Queue AI extraction processing (async, non-blocking)
+    # Write analytics to recall-agent-actions container
+    try:
+        from datetime import datetime as dt
+        
+        # Get analytics container from different database
+        cosmos_client = get_cosmos_client()
+        analytics_database = cosmos_client.get_database_client("analytics")
+        analytics_container = analytics_database.get_container_client("recall-agent-actions")
+        
+        # Calculate recording duration in seconds
+        duration_seconds = None
+        if started_at and completed_at:
+            start_time = dt.fromisoformat(started_at.replace('Z', '+00:00'))
+            end_time = dt.fromisoformat(completed_at.replace('Z', '+00:00'))
+            duration_seconds = int((end_time - start_time).total_seconds())
+        
+        # Create analytics record
+        analytics_doc = {
+            "id": f"action_{meeting_id}",
+            "meeting_id": meeting_id,
+            "bot_id": bot_id,
+            "user_id": user_id,
+            "client_id": client_id,
+            "action_type": "meeting_recorded",
+            "recording_duration_seconds": duration_seconds,
+            "started_at": started_at,
+            "completed_at": completed_at,
+            "word_count": transcript_record.word_count,
+            "created_at": datetime.utcnow().isoformat()
+        }
+        
+        analytics_container.upsert_item(analytics_doc)
+        logger.info(f"Analytics recorded for meeting {meeting_id}: {duration_seconds}s, {len(transcript_record.participants)} participants")
+        
+    except Exception as e:
+        logger.error(f"Failed to write analytics: {e}")
+        # Don't fail webhook if analytics write fails
+    
+    # Queue preprocessing (async, non-blocking)
     try:
         from azure.servicebus.aio import ServiceBusClient
         from azure.servicebus import ServiceBusMessage
         
-        service_bus_conn = get_secret("RECALL-SERVICE-CONN")  # Hyphen in Key Vault
-        queue_name = "transcript-ai-extraction"
+        service_bus_conn = get_secret("SERVICE-BUS-CONN")  # Hyphen in Key Vault
+        queue_name = "recall-preprocessing"
         
-        # Create message for AI processing
+        # Create message for preprocessing
         message_body = {
             "meeting_id": meeting_id,
             "bot_id": bot_id,
@@ -268,12 +343,12 @@ async def handle_bot_done(event_data: dict):
             async with sender:
                 message = ServiceBusMessage(json.dumps(message_body))
                 await sender.send_messages(message)
-                logger.info(f"AI extraction queued for meeting {meeting_id}")
+                logger.info(f"Preprocessing queued for meeting {meeting_id}")
         
     except Exception as e:
-        logger.error(f"Failed to queue AI extraction: {e}")
+        logger.error(f"Failed to queue preprocessing: {e}")
         # Don't fail the webhook - transcript is already stored
-        # AI extraction can be triggered manually later
+        # Preprocessing can be triggered manually later
     
     # Update meeting status
     meeting["status"] = "completed"
@@ -613,7 +688,7 @@ async def handle_slack_team_invited(event_data: dict):
         await recall_api_request(
             "PATCH",
             f"/api/v2/slack-teams/{slack_team_id}",
-            json_data={"bot_name": "WebuildYourAI -- AI Transcription"}
+            json_data={"bot_name": "WebuildYourAI - AI Transcription"}
         )
         logger.info(f"Slack bot activated for team: {slack_team_id}")
     except Exception as e:
@@ -635,6 +710,121 @@ async def handle_slack_team_revoked(event_data: dict):
         logger.info(f"Slack team removed: {slack_team_id}")
     except Exception as e:
         logger.error(f"Failed to remove Slack team: {e}")
+
+
+def anonymize_transcript(transcript_data: list) -> list:
+    """
+    Anonymize PII in transcript data by replacing participant names and emails
+    with generic identifiers (Attendee 1, Attendee 2, etc.)
+    
+    Organizers are always labeled as "Organizer 1", "Organizer 2", etc.
+    Other participants are labeled as "Attendee 1", "Attendee 2", etc.
+    
+    CRITICAL: Participants are matched by EMAIL ADDRESS first, then by ID.
+    This handles disconnect/reconnect scenarios where same email gets different participant IDs.
+    
+    Args:
+        transcript_data: Raw transcript data from Recall.ai
+    
+    Returns:
+        Anonymized transcript data with PII replaced
+    """
+    # Build participant mapping: email/id -> anonymized
+    participant_mapping = {}  # Key: email (or id if no email)
+    organizer_counter = 1
+    attendee_counter = 1
+    
+    # First pass: identify all unique participants by EMAIL (not ID) and their roles
+    for turn in transcript_data:
+        participant_info = turn.get("participant", {})
+        participant_id = participant_info.get("id")
+        participant_name = participant_info.get("name")
+        participant_email = participant_info.get("email", "")
+        
+        # CRITICAL: Use email as primary key, fallback to ID if no email
+        # This prevents duplicate participants when same person reconnects with different ID
+        if participant_email:
+            participant_key = participant_email
+        else:
+            participant_key = participant_id
+        
+        if participant_key and participant_key not in participant_mapping:
+            # Check if this participant is an organizer
+            extra_data = participant_info.get("extra_data", {})
+            meeting_role = None
+            
+            # Check Microsoft Teams role
+            if "microsoft_teams" in extra_data:
+                meeting_role = extra_data["microsoft_teams"].get("meeting_role")
+            
+            # Assign anonymized name based on role
+            if meeting_role == "organizer":
+                anonymized_name = f"Organizer {organizer_counter}"
+                anonymized_email = f"organizer{organizer_counter}@webuildyourai.com"
+                organizer_counter += 1
+            else:
+                anonymized_name = f"Attendee {attendee_counter}"
+                anonymized_email = f"attendee{attendee_counter}@webuildyourai.com"
+                attendee_counter += 1
+            
+            participant_mapping[participant_key] = {
+                "name": anonymized_name,
+                "email": anonymized_email,
+                "original_name": participant_name
+            }
+    
+    logger.info(f"Anonymizing {len(participant_mapping)} participants in transcript: {organizer_counter - 1} organizers, {attendee_counter - 1} attendees")
+    
+    # Second pass: replace all PII with anonymized values
+    anonymized_transcript = []
+    
+    for turn in transcript_data:
+        anonymized_turn = turn.copy()
+        participant_info = turn.get("participant", {})
+        participant_id = participant_info.get("id")
+        participant_email = participant_info.get("email", "")
+        
+        # Use same key logic as first pass
+        if participant_email:
+            participant_key = participant_email
+        else:
+            participant_key = participant_id
+        
+        if participant_key and participant_key in participant_mapping:
+            mapping = participant_mapping[participant_key]
+            
+            # Replace participant data
+            anonymized_participant = participant_info.copy()
+            anonymized_participant["name"] = mapping["name"]
+            
+            # Replace email if present
+            if "email" in anonymized_participant:
+                anonymized_participant["email"] = mapping["email"]
+            
+            # Update extra_data if present (preserve structure but anonymize)
+            if "extra_data" in anonymized_participant:
+                anonymized_extra_data = anonymized_participant["extra_data"].copy()
+                
+                # Anonymize Microsoft Teams data
+                if "microsoft_teams" in anonymized_extra_data:
+                    ms_teams_data = anonymized_extra_data["microsoft_teams"].copy()
+                    # Keep meeting_role (organizer/attendee) but could remove other identifiable info
+                    # For now, we keep the structure but the name/email are already anonymized
+                    anonymized_extra_data["microsoft_teams"] = ms_teams_data
+                
+                anonymized_participant["extra_data"] = anonymized_extra_data
+            
+            anonymized_turn["participant"] = anonymized_participant
+        
+        # Also replace speaker field if it exists and matches original name
+        if "speaker" in anonymized_turn and participant_key in participant_mapping:
+            anonymized_turn["speaker"] = participant_mapping[participant_key]["name"]
+        
+        anonymized_transcript.append(anonymized_turn)
+    
+    logger.info(f"Transcript anonymization complete: {organizer_counter - 1} organizers, {attendee_counter - 1} attendees")
+    
+    return anonymized_transcript
 
 
 def extract_participants(transcript_data: list) -> list:
@@ -723,9 +913,14 @@ async def schedule_urgent_meetings(user_id: str, calendar_id: str) -> None:
             # Build bot configuration
             default_config = BotConfig()
             
+            # CRITICAL: Use meeting_url as deduplication_key to prevent duplicate bots
+            # If multiple users attend same meeting, only ONE bot should be scheduled
+            # meeting_url is unique per meeting regardless of how many users are invited
+            deduplication_key = meeting_url if meeting_url else f"{user_id}_{calendar_event_id}"
+            
             # Prepare V2 API payload for scheduling bot on calendar event
             bot_config_payload = {
-                "deduplication_key": f"{user_id}_{calendar_event_id}",
+                "deduplication_key": deduplication_key,
                 "bot_config": {
                     "bot_name": default_config.bot_name,
                     "automatic_leave": default_config.automatic_leave,

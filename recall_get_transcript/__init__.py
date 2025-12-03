@@ -2,7 +2,7 @@
 HTTP Trigger: Get Transcript
 
 GET /api/recall/transcript/{meeting_id}
-Returns the raw transcript document from recall-transcripts container
+Returns the preprocessed transcript document from recall-preprocessed container
 """
 
 import azure.functions as func
@@ -26,12 +26,12 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         )
     
     try:
-        # Retrieve transcript from Cosmos DB
-        transcripts_container = get_cosmos_container("recall-transcripts")
+        # Retrieve preprocessed document from Cosmos DB
+        preprocessed_container = get_cosmos_container("recall-preprocessed")
         
         try:
-            transcript_doc = transcripts_container.read_item(
-                item=f"transcript_{meeting_id}",
+            preprocessed_doc = preprocessed_container.read_item(
+                item=f"extraction_{meeting_id}",
                 partition_key=meeting_id
             )
         except Exception:
@@ -41,9 +41,19 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
                 mimetype="application/json"
             )
         
-        # Return raw document as-is
+        # Build response payload matching exact format
+        response_payload = {
+            "id": preprocessed_doc.get("id"),
+            "meeting_id": preprocessed_doc.get("meeting_id"),
+            "bot_id": preprocessed_doc.get("bot_id"),
+            "user_id": preprocessed_doc.get("user_id"),
+            "client_id": preprocessed_doc.get("client_id"),
+            "semantic_input": preprocessed_doc.get("semantic_input", {}),
+            "created_at": preprocessed_doc.get("created_at")
+        }
+        
         return func.HttpResponse(
-            json.dumps(transcript_doc),
+            json.dumps(response_payload),
             status_code=200,
             mimetype="application/json"
         )

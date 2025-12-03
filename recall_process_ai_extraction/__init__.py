@@ -1,8 +1,8 @@
 """
 Service Bus Queue Trigger: Process AI Extraction
 
-Triggered by messages in transcript-ai-extraction queue
-Performs AI extraction on stored transcripts (async from webhook)
+Triggered by messages in recall-extraction queue
+Performs AI extraction on preprocessed transcripts (async from preprocessing)
 
 Message format:
 {
@@ -10,7 +10,7 @@ Message format:
     "bot_id": "xyz-456", 
     "user_id": "paul@webuildyourai.com",
     "client_id": "WebuildYourAI",
-    "transcript_id": "transcript_abc-123"
+    "preprocessed_id": "extraction_abc-123"
 }
 """
 
@@ -20,13 +20,12 @@ import logging
 from datetime import datetime
 from shared.utils import get_cosmos_container, log_structured
 from shared.ai_extraction import AIExtractionService
-from shared.models import AITemplate
 
 logger = logging.getLogger(__name__)
 
 
 async def main(msg: func.ServiceBusMessage):
-    logger.info('recall_process_ai_extraction triggered')
+    logger.info('[AI-EXTRACTION] recall_process_ai_extraction triggered')
     
     try:
         # Parse message
@@ -37,44 +36,47 @@ async def main(msg: func.ServiceBusMessage):
         bot_id = message_data.get("bot_id")
         user_id = message_data.get("user_id")
         client_id = message_data.get("client_id")
-        transcript_id = message_data.get("transcript_id")
+        preprocessed_id = message_data.get("preprocessed_id")
         
-        logger.info(f"Processing AI extraction for meeting {meeting_id}, user {user_id}")
+        logger.info(f"[AI-EXTRACTION] Processing AI extraction for meeting {meeting_id}, user {user_id}")
         
-        # Get transcript from Cosmos
-        transcripts_container = get_cosmos_container("recall-transcripts")
+        # Get preprocessed data from Cosmos
+        preprocessed_container = get_cosmos_container("recall-preprocessed")
+        logger.info(f"[AI-EXTRACTION] Fetching preprocessed data (id: {preprocessed_id})")
+        
         try:
-            transcript_doc = transcripts_container.read_item(
-                item=transcript_id,
+            preprocessed_doc = preprocessed_container.read_item(
+                item=preprocessed_id,
                 partition_key=meeting_id
             )
         except Exception as e:
-            logger.error(f"Transcript not found: {transcript_id} - {e}")
+            logger.error(f"[AI-EXTRACTION] Preprocessed data not found: {preprocessed_id} - {e}")
             raise  # Will retry via Service Bus
         
-        transcript_data = transcript_doc.get("transcript_data", [])
+        semantic_input = preprocessed_doc.get("semantic_input", {})
         
-        if not transcript_data:
-            logger.error(f"Transcript data is empty for {meeting_id}")
+        if not semantic_input or not semantic_input.get("transcript"):
+            logger.error(f"[AI-EXTRACTION] Preprocessed data is incomplete for {meeting_id}")
             return  # Complete message, nothing to process
         
-        # Get user's active AI templates
-        templates_container = get_cosmos_container("recall-templates")
-        query_templates = f"SELECT * FROM c WHERE c.user_id = '{user_id}' AND c.is_active = true"
-        user_templates = list(templates_container.query_items(query_templates, partition_key=user_id))
+        logger.info(f"[AI-EXTRACTION] Found preprocessed data with {len(semantic_input.get('transcript', []))} transcript entries")
         
-        # Apply AI extraction
+        # Initialize AI service
         ai_service = AIExtractionService()
         
-        if user_templates:
-            template = AITemplate(**user_templates[0])
-            extraction_results = await ai_service.extract_insights(transcript_data, template)
-            template_id = user_templates[0].get("id")
-            template_name = template.template_name
-        else:
-            extraction_results = await ai_service.extract_default_summary(transcript_data)
-            template_id = None
-            template_name = "Default Summary"
+        # Run the full Agent Builder workflow
+        logger.info(f"[AI-EXTRACTION] Invoking Agent Builder workflow for meeting {meeting_id}")
+        extraction_results = await ai_service.extract_from_meeting(
+            user_id=user_id,
+            client_id=client_id,
+            meeting_id=meeting_id,
+            semantic_input=semantic_input,
+            participants=semantic_input.get("participants", []),
+            anonymisation=False,  # TODO: Get from user settings
+            emailsummarisation=False  # TODO: Get from user settings
+        )
+        
+        logger.info(f"[AI-EXTRACTION] Agent Builder workflow completed for meeting {meeting_id}")
         
         # Store AI extraction in recall-extractions container
         extractions_container = get_cosmos_container("recall-extractions")
@@ -85,10 +87,12 @@ async def main(msg: func.ServiceBusMessage):
             "user_id": user_id,
             "client_id": client_id,
             "extraction_results": extraction_results,
-            "template_id": template_id,
-            "template_name": template_name,
+            "template_id": None,
+            "template_name": "Agent Builder Workflow",
             "created_at": datetime.utcnow().isoformat()
         }
+        
+        logger.info(f"[AI-EXTRACTION] Storing extraction results to recall-extractions container")
         extractions_container.upsert_item(extraction_doc)
         
         log_structured(
@@ -98,12 +102,14 @@ async def main(msg: func.ServiceBusMessage):
                 "meeting_id": meeting_id,
                 "bot_id": bot_id,
                 "user_id": user_id,
-                "template_name": template_name
+                "template_name": "Agent Builder Workflow",
+                "agent_code": extraction_results.get("agent_code"),
+                "participant_count": extraction_results.get("participant_count")
             }
         )
         
-        logger.info(f"AI extraction completed for meeting {meeting_id}")
+        logger.info(f"[AI-EXTRACTION] AI extraction completed successfully for meeting {meeting_id}")
         
     except Exception as e:
-        logger.error(f"AI extraction processing failed: {e}", exc_info=True)
+        logger.error(f"[AI-EXTRACTION] AI extraction processing failed: {e}", exc_info=True)
         raise  # Will retry via Service Bus dead letter queue after max retries

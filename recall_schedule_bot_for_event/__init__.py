@@ -88,9 +88,15 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         # Build bot configuration
         default_config = BotConfig()
         
+        # CRITICAL: Use meeting_url as deduplication_key to prevent duplicate bots
+        # If multiple users attend same meeting, only ONE bot should be scheduled
+        # meeting_url is unique per meeting regardless of how many users are invited
+        meeting_url = meeting.get("meeting_url")
+        deduplication_key = meeting_url if meeting_url else f"{user_id}_{event_id}"
+        
         # Prepare V2 API payload (matches timer logic)
         bot_config_payload = {
-            "deduplication_key": f"{user_id}_{event_id}",
+            "deduplication_key": deduplication_key,
             "bot_config": {
                 "bot_name": default_config.bot_name,
                 "automatic_leave": default_config.automatic_leave,

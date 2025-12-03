@@ -113,11 +113,16 @@ async def schedule_bot_for_meeting(
     # Build bot configuration matching Create Bot API schema
     default_config = BotConfig()
     
+    # CRITICAL: Use meeting_url as deduplication_key to prevent duplicate bots
+    # If multiple users attend same meeting, only ONE bot should be scheduled
+    # meeting_url is unique per meeting regardless of how many users are invited
+    deduplication_key = meeting_url if meeting_url else f"{user_id}_{calendar_event_id}"
+    
     # Prepare V2 API payload for scheduling bot on calendar event
-    # Deduplication key ensures one bot per user per calendar event
+    # Deduplication key ensures one bot per meeting (not per user per meeting)
     # Note: recording_mode is NOT allowed at top level for calendar events API
     bot_config_payload = {
-        "deduplication_key": f"{user_id}_{calendar_event_id}",
+        "deduplication_key": deduplication_key,
         "bot_config": {
             "bot_name": default_config.bot_name,
             "automatic_leave": default_config.automatic_leave,

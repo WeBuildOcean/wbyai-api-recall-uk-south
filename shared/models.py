@@ -87,9 +87,24 @@ class AITemplate(BaseModel):
         populate_by_name = True
 
 
+class PreprocessedRecord(BaseModel):
+    """Preprocessed transcript record stored in recall-preprocessed container"""
+    id: str
+    meeting_id: str  # Partition key
+    bot_id: str
+    user_id: str  # User's email address
+    client_id: str = "default"  # Organization ID
+    semantic_input: Dict[str, Any]  # Semantic schema for AI extraction
+    behavioral_input: Dict[str, Any]  # Behavioral schema for analysis
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    
+    class Config:
+        populate_by_name = True
+
+
 class BotConfig(BaseModel):
     """Configuration for Recall.ai bot matching Create Bot API schema"""
-    bot_name: str = "WebuildYourAI -- AI Transcription"
+    bot_name: str = "WebuildYourAI - AI Transcription"
     recording_mode: str = "speaker_view"
     automatic_leave: Dict[str, Any] = Field(
         default_factory=lambda: {
