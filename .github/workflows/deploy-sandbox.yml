@@ -1,0 +1,58 @@
+name: Deploy to Sandbox
+
+on:
+  push:
+    branches:
+      - sandbox
+  workflow_dispatch:
+
+env:
+  AZURE_FUNCTIONAPP_NAME: 'recall-uksouth-sandbox'  # Your sandbox Function App name
+  AZURE_FUNCTIONAPP_PACKAGE_PATH: '.'
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment: sandbox
+    
+    steps:
+    - name: 'Checkout GitHub Action'
+      uses: actions/checkout@v4
+
+    - name: 'Setup Python ${{ env.PYTHON_VERSION }}'
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+
+    - name: 'Install dependencies'
+      shell: bash
+      run: |
+        pushd '${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}'
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt --target=".python_packages/lib/site-packages"
+        popd
+
+    - name: 'Use Sandbox host.json (Full Logging)'
+      shell: bash
+      run: |
+        echo "Switching to sandbox configuration..."
+        cp host.sandbox.json host.json
+        echo "Current host.json log level:"
+        cat host.json | grep -A 5 "logLevel"
+
+    - name: 'Deploy to Azure Functions'
+      uses: Azure/functions-action@v1
+      with:
+        app-name: ${{ env.AZURE_FUNCTIONAPP_NAME }}
+        package: ${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}
+        publish-profile: ${{ secrets.AZURE_FUNCTIONAPP_PUBLISH_PROFILE_SANDBOX }}
+        scm-do-build-during-deployment: true
+        enable-oryx-build: true
+
+    - name: 'Deployment Summary'
+      run: |
+        echo "✅ Deployed to SANDBOX environment"
+        echo "📊 Logging: Information level (full diagnostic)"
+        echo "🔍 Sampling: Disabled (captures all events)"
+        echo "🌐 URL: https://${{ env.AZURE_FUNCTIONAPP_NAME }}.azurewebsites.net"

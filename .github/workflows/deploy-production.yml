@@ -1,0 +1,64 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  AZURE_FUNCTIONAPP_NAME: 'recall-uksouth'  # Your production Function App name
+  AZURE_FUNCTIONAPP_PACKAGE_PATH: '.'
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    
+    steps:
+    - name: 'Checkout GitHub Action'
+      uses: actions/checkout@v4
+
+    - name: 'Setup Python ${{ env.PYTHON_VERSION }}'
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+
+    - name: 'Install dependencies'
+      shell: bash
+      run: |
+        pushd '${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}'
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt --target=".python_packages/lib/site-packages"
+        popd
+
+    - name: 'Verify Production host.json (Warning Level)'
+      shell: bash
+      run: |
+        echo "Using production configuration..."
+        echo "Current host.json log level:"
+        cat host.json | grep -A 5 "logLevel"
+        # Verify it's set to Warning
+        if grep -q '"Function": "Warning"' host.json; then
+          echo "✅ Confirmed: Production logging level (Warning)"
+        else
+          echo "❌ ERROR: host.json not set to Warning level!"
+          exit 1
+        fi
+
+    - name: 'Deploy to Azure Functions'
+      uses: Azure/functions-action@v1
+      with:
+        app-name: ${{ env.AZURE_FUNCTIONAPP_NAME }}
+        package: ${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}
+        publish-profile: ${{ secrets.AZURE_FUNCTIONAPP_PUBLISH_PROFILE_PRODUCTION }}
+        scm-do-build-during-deployment: true
+        enable-oryx-build: true
+
+    - name: 'Deployment Summary'
+      run: |
+        echo "✅ Deployed to PRODUCTION environment"
+        echo "⚠️  Logging: Warning level (errors and warnings only)"
+        echo "📊 Sampling: Enabled (20 events/sec max)"
+        echo "🌐 URL: https://${{ env.AZURE_FUNCTIONAPP_NAME }}.azurewebsites.net"
