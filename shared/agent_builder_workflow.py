@@ -518,15 +518,31 @@ class WorkflowInput(BaseModel):
 def extract_usage_from_response(response):
     """Extract token usage from agent response"""
     try:
+        # OpenAI Agents SDK: usage is on context_wrapper.usage
+        if hasattr(response, 'context_wrapper') and response.context_wrapper:
+            ctx_usage = getattr(response.context_wrapper, 'usage', None)
+            if ctx_usage is not None:
+                return {
+                    "prompt_tokens": getattr(ctx_usage, 'input_tokens', 0),
+                    "completion_tokens": getattr(ctx_usage, 'output_tokens', 0),
+                    "total_tokens": getattr(ctx_usage, 'total_tokens', 0)
+                }
+        
+        # Fallback: Direct OpenAI API response (non-Agents SDK)
         if hasattr(response, 'usage') and response.usage:
             return {
                 "prompt_tokens": response.usage.prompt_tokens if hasattr(response.usage, 'prompt_tokens') else 0,
                 "completion_tokens": response.usage.completion_tokens if hasattr(response.usage, 'completion_tokens') else 0,
                 "total_tokens": response.usage.total_tokens if hasattr(response.usage, 'total_tokens') else 0
             }
+        
+        logger.error(f"Could not extract usage from response. Available attributes: {dir(response)}")
+        
     except Exception as e:
-        logger.warning(f"Failed to extract usage from response: {e}")
+        logger.error(f"Failed to extract usage from response: {e}", exc_info=True)
     
+    # If we can't find usage, log error and return zeros (will be dead-lettered)
+    logger.error("WARNING: Returning zero tokens - this will cause tokenisation message to be dead-lettered!")
     return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
 def create_tokenisation_message(user_id, client_id, meeting_id, model, agent_name, usage):

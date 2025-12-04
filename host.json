@@ -1,10 +1,23 @@
 {
   "version": "2.0",
   "logging": {
+    "logLevel": {
+      "Function": "Warning",
+      "Host.Results": "Warning",
+      "Host.Aggregator": "Warning",
+      "default": "Warning"
+    },
     "applicationInsights": {
       "samplingSettings": {
         "isEnabled": true,
         "maxTelemetryItemsPerSecond": 20
+      },
+      "enableDependencyTracking": true,
+      "enablePerformanceCountersCollection": false,
+      "httpAutoCollectionOptions": {
+        "enableHttpTriggerExtendedInfoCollection": false,
+        "enableW3CDistributedTracing": true,
+        "enableResponseHeaderInjection": false
       }
     }
   },
@@ -16,5 +29,13 @@
     "http": {
       "routePrefix": ""
     }
+  },
+  "functionTimeout": "00:10:00",
+  "healthMonitor": {
+    "enabled": true,
+    "healthCheckInterval": "00:00:10",
+    "healthCheckWindow": "00:02:00",
+    "healthCheckThreshold": 6,
+    "counterThreshold": 0.80
   }
 }
