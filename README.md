@@ -1,308 +1,835 @@
-# 📚 Google Meet Integration - Documentation Index
+# API Recall UKSouth - Function App
 
-## Quick Start
+Azure Function App providing meeting transcription and AI extraction services via Recall.ai integration.
 
-**New to this integration?** Start here:
-1. 📄 **[GOOGLE_MEET_INTEGRATION_SUMMARY.md](./GOOGLE_MEET_INTEGRATION_SUMMARY.md)** - Read this first! Executive summary and overview
-2. ✅ **[TESTING_CHECKLIST.md](./TESTING_CHECKLIST.md)** - Follow this step-by-step to test
-3. 📖 **[GOOGLE_MEET_TESTING_GUIDE.md](./GOOGLE_MEET_TESTING_GUIDE.md)** - Detailed testing guide with troubleshooting
+**Base URL (Production):** `https://app.webuildyourai.ai/recall`  
+**Base URL (Staging):** `https://app-staging.webuildyourai.ai/recall`
 
 ---
 
-## All Documentation Files
+## Architecture Overview
 
-### Executive Summary & Strategy
-- **[GOOGLE_MEET_INTEGRATION_SUMMARY.md](./GOOGLE_MEET_INTEGRATION_SUMMARY.md)**
-  - Executive summary
-  - Architecture overview
-  - Setup steps (30 min)
-  - Testing phases (1-2 hours)
-  - Frontend integration guide
-  - Rollout timeline & risk assessment
-  - Success metrics
-  - **START HERE if you're new!**
-
-### Testing Resources
-- **[TESTING_CHECKLIST.md](./TESTING_CHECKLIST.md)**
-  - Quick checklist format
-  - Prerequisites (Google Cloud Console, Key Vault)
-  - Step-by-step testing instructions
-  - Success criteria
-  - Common issues & fixes
-  - Production readiness checklist
-  - **USE THIS for hands-on testing**
-
-- **[GOOGLE_MEET_TESTING_GUIDE.md](./GOOGLE_MEET_TESTING_GUIDE.md)**
-  - Comprehensive testing guide
-  - Detailed prerequisites
-  - Phase-by-phase testing flow
-  - Expected API responses
-  - Webhook verification steps
-  - Troubleshooting section
-  - **REFERENCE THIS for detailed guidance**
-
-- **[Google_Meet_Integration_Testing.postman_collection.json](./Google_Meet_Integration_Testing.postman_collection.json)**
-  - Postman collection with automated tests
-  - Pre-configured requests for all endpoints
-  - Test scripts with assertions
-  - Collection variables for easy testing
-  - **IMPORT THIS into Postman**
-
-### Technical Deep Dive
-- **[GOOGLE_MEET_CODE_COMPARISON.md](./GOOGLE_MEET_CODE_COMPARISON.md)**
-  - Side-by-side comparison: Google vs Microsoft
-  - Proves existing code already supports Google
-  - Shows provider-agnostic architecture
-  - No code changes needed explanation
-  - **READ THIS to understand "why it works"**
-
-### API Reference
-- **[API_DOCUMENTATION.md](./API_DOCUMENTATION.md)** *(existing file)*
-  - Complete API endpoint reference
-  - Request/response examples
-  - Database schema
-  - Integration workflows
-  - **REFERENCE THIS for API details**
-
-### Research & Requirements
-- **[Integrating_Google_Meet_with_Recall_ai___OAuth_Setup___Meeting_Bot_Scheduling.pdf](/mnt/user-data/uploads/Integrating_Google_Meet_with_Recall_ai___OAuth_Setup___Meeting_Bot_Scheduling.pdf)**
-  - Recall.ai integration research
-  - OAuth setup requirements
-  - Bot scheduling details
-  - Webhook handling
-  - **BACKGROUND RESEARCH document**
+- **Runtime:** Python 3.12, Azure Functions V2
+- **Route Prefix:** `/recall` (configured in host.json)
+- **Authentication:** Function-level auth (most endpoints), Anonymous (webhook only)
+- **Integrations:** Recall.ai API, Cosmos DB, Service Bus, Key Vault, OpenAI Agents
+- **Databases:** 
+  - `webuildyourai` (Cosmos): recall-meetings, recall-transcripts, recall-settings, recall-users, recall-templates
+  - `analytics` (Cosmos): recall-agent-actions
 
 ---
 
-## Document Flow Chart
+## HTTP Endpoints
 
+### Bot Management
+
+#### Create Bot
+**POST** `/recall/bot`  
+Creates a Recall.ai bot to join and record a meeting (on-demand or scheduled).
+
+**Request:**
+```json
+{
+  "user_email": "user@example.com",
+  "meeting_url": "https://meet.google.com/xxx-yyyy-zzz",
+  "meeting_platform": "google_meet",
+  "join_at": "2025-10-21T10:00:00Z",
+  "bot_config": {}
+}
 ```
-┌─────────────────────────────────────────┐
-│  New Team Member or Stakeholder?        │
-│  ↓                                       │
-│  START: GOOGLE_MEET_INTEGRATION_SUMMARY │
-│  (10 min read - Get the big picture)    │
-└─────────────────┬───────────────────────┘
-                  │
-                  ▼
-┌─────────────────────────────────────────┐
-│  Ready to Test?                          │
-│  ↓                                       │
-│  NEXT: TESTING_CHECKLIST                │
-│  (Follow step-by-step)                   │
-│  ↓                                       │
-│  USE: Postman Collection                 │
-│  (Automated API tests)                   │
-│  ↓                                       │
-│  REFERENCE: GOOGLE_MEET_TESTING_GUIDE    │
-│  (When you need more details)            │
-└─────────────────┬───────────────────────┘
-                  │
-                  ▼
-┌─────────────────────────────────────────┐
-│  Want to Understand the Architecture?    │
-│  ↓                                       │
-│  READ: GOOGLE_MEET_CODE_COMPARISON       │
-│  (See how Google = Microsoft in code)    │
-│  ↓                                       │
-│  REFERENCE: API_DOCUMENTATION            │
-│  (Full API specs)                        │
-└─────────────────────────────────────────┘
+
+**Response (201):**
+```json
+{
+  "message": "Bot created successfully",
+  "bot_id": "uuid",
+  "meeting_id": "meeting_user@example.com_1234567890",
+  "status": "scheduled"
+}
 ```
 
 ---
 
-## File Purpose Summary
+#### Delete Bot
+**DELETE** `/recall/bot/{bot_id}`  
+Removes a bot from a meeting before it completes.
 
-| File | Purpose | Audience | Read Time |
-|------|---------|----------|-----------|
-| **GOOGLE_MEET_INTEGRATION_SUMMARY** | Executive overview, strategy, setup | PM, Leads, Developers | 10-15 min |
-| **TESTING_CHECKLIST** | Quick testing steps | QA, Developers | 5 min + testing time |
-| **GOOGLE_MEET_TESTING_GUIDE** | Detailed testing documentation | QA, Developers | 20 min |
-| **GOOGLE_MEET_CODE_COMPARISON** | Technical architecture explanation | Developers | 15 min |
-| **API_DOCUMENTATION** | API reference | Developers, Frontend | 30 min |
-| **Postman Collection** | Automated testing | QA, Developers | Import + run |
-| **Recall.ai PDF** | Research & requirements | All | 20 min |
-
----
-
-## By Role: What to Read
-
-### Product Manager / Project Lead
-1. **GOOGLE_MEET_INTEGRATION_SUMMARY** - Understand scope, timeline, risks
-2. **TESTING_CHECKLIST** - Know what needs validation
-3. **API_DOCUMENTATION** - Understand capabilities
-
-### QA / Testing
-1. **TESTING_CHECKLIST** - Your primary guide
-2. **GOOGLE_MEET_TESTING_GUIDE** - Detailed reference
-3. **Postman Collection** - Import and run tests
-4. **GOOGLE_MEET_INTEGRATION_SUMMARY** - Context
-
-### Backend Developer
-1. **GOOGLE_MEET_CODE_COMPARISON** - Understand architecture
-2. **API_DOCUMENTATION** - API details
-3. **TESTING_CHECKLIST** - Verify implementation
-4. **GOOGLE_MEET_INTEGRATION_SUMMARY** - Big picture
-
-### Frontend Developer
-1. **API_DOCUMENTATION** - Endpoint specs
-2. **GOOGLE_MEET_INTEGRATION_SUMMARY** - Frontend integration section
-3. **Postman Collection** - API examples
-4. **TESTING_CHECKLIST** - Test scenarios
-
-### DevOps / Infrastructure
-1. **GOOGLE_MEET_INTEGRATION_SUMMARY** - Setup requirements
-2. **TESTING_CHECKLIST** - Deployment verification
-3. **GOOGLE_MEET_TESTING_GUIDE** - Troubleshooting
-
----
-
-## Quick Reference Links
-
-### Google Setup
-- [Google Cloud Console](https://console.cloud.google.com/)
-- [Google Calendar API Docs](https://developers.google.com/calendar/api/guides/overview)
-- [Google OAuth 2.0 Guide](https://developers.google.com/identity/protocols/oauth2)
-
-### Azure
-- [Azure Key Vault](https://portal.azure.com/#blade/HubsExtension/BrowseResource/resourceType/Microsoft.KeyVault%2Fvaults)
-- [Function App (recall-uksouth)](https://portal.azure.com/#@webuildyourai.onmicrosoft.com/resource/subscriptions/YOUR_SUBSCRIPTION/resourceGroups/YOUR_RG/providers/Microsoft.Web/sites/recall-uksouth/appServices)
-- [Application Insights](https://portal.azure.com/#blade/HubsExtension/BrowseResource/resourceType/microsoft.insights%2Fcomponents)
-
-### Recall.ai
-- [Recall.ai Dashboard](https://recall.ai/dashboard)
-- [Calendar V2 Integration Guide](https://docs.recall.ai/docs/calendar-v2-integration-guide)
-- [API Reference](https://docs.recall.ai/reference/calendars_create)
-
----
-
-## Changelog
-
-### 2025-12-03 - Initial Documentation
-- Created all documentation files
-- Added Postman collection
-- Created OPTIONS handler for CORS
-- Ready for testing phase
-
----
-
-## What's Next?
-
-### Phase 1: Setup (Today)
-- [ ] Review GOOGLE_MEET_INTEGRATION_SUMMARY
-- [ ] Set up Google Cloud Console OAuth app
-- [ ] Add secrets to Azure Key Vault
-- [ ] Deploy OPTIONS handler
-
-### Phase 2: Testing (This Week)
-- [ ] Follow TESTING_CHECKLIST
-- [ ] Import and run Postman collection
-- [ ] Create test Google Calendar event
-- [ ] Verify end-to-end flow
-
-### Phase 3: Integration (Next Week)
-- [ ] Update frontend SPA
-- [ ] Add Google Calendar connection UI
-- [ ] Test from user perspective
-- [ ] Beta test with small group
-
-### Phase 4: Launch (Following Week)
-- [ ] Full production rollout
-- [ ] Monitor success metrics
-- [ ] Update user documentation
-- [ ] Announce new feature
-
----
-
-## Support & Questions
-
-**Got questions?**
-- Check troubleshooting in GOOGLE_MEET_TESTING_GUIDE
-- Review code comparison in GOOGLE_MEET_CODE_COMPARISON
-- Reference API specs in API_DOCUMENTATION
-
-**Found an issue?**
-- Document in TESTING_CHECKLIST "Common Issues" section
-- Check Application Insights logs (search for `[RECALL]`)
-- Verify Recall.ai Dashboard for bot errors
-
-**Need help?**
-- All documentation is self-contained
-- Follow links to external resources
-- Use Postman collection for API examples
-
----
-
-## File Locations
-
-All documentation is in the root of `api-recall-uksouth`:
-
-```
-api-recall-uksouth/
-├── GOOGLE_MEET_INTEGRATION_SUMMARY.md           ← START HERE
-├── TESTING_CHECKLIST.md                          ← Testing guide
-├── GOOGLE_MEET_TESTING_GUIDE.md                  ← Detailed testing
-├── GOOGLE_MEET_CODE_COMPARISON.md                ← Architecture
-├── Google_Meet_Integration_Testing.postman_collection.json
-├── API_DOCUMENTATION.md                          ← Existing
-├── README.md                                     ← This file
-├── recall_options_handler/                       ← NEW: CORS handler
-│   ├── function.json
-│   └── __init__.py
-└── [other existing function folders...]
+**Response (200):**
+```json
+{
+  "message": "Bot deleted successfully",
+  "bot_id": "uuid"
+}
 ```
 
 ---
 
-## Success Criteria
+#### Get Bot Status
+**GET** `/recall/bot/{bot_id}/status`  
+Retrieves current status of a bot (scheduled, in_progress, done, fatal).
 
-You'll know the integration is successful when:
-
-✅ OAuth flow completes without errors  
-✅ Google calendar appears in user profiles  
-✅ Google Meet events sync automatically  
-✅ Bots schedule for upcoming meetings  
-✅ Bots join Google Meet successfully  
-✅ Transcripts generate after meetings  
-✅ No errors in Application Insights  
-✅ Users can disconnect and reconnect  
-
----
-
-**Current Status:** ✅ Documentation Complete - Ready for Testing  
-**Last Updated:** 2025-12-03  
-**Next Milestone:** Complete testing checklist
-
----
-
-## Quick Commands
-
-### Deploy Function App
-```bash
-func azure functionapp publish recall-uksouth
-```
-
-### Check Key Vault Secrets
-```bash
-az keyvault secret list --vault-name "webuildyourai" \
-  --query "[?name=='GOOGLE-OAUTH-CLIENT-ID' || name=='GOOGLE-OAUTH-CLIENT-SECRET']"
-```
-
-### View Application Insights Logs
-```bash
-az monitor app-insights query \
-  --app YOUR_APP_INSIGHTS_NAME \
-  --analytics-query "traces | where message contains '[RECALL]' | order by timestamp desc | take 100"
-```
-
-### Test API Endpoint
-```bash
-curl -X POST https://recall-uksouth.azurewebsites.net/recall/calendar/oauth/init \
-  -H "Content-Type: application/json" \
-  -d '{"user_id":"test@example.com","client_id":"test-org","provider":"google_calendar"}'
+**Response (200):**
+```json
+{
+  "bot_id": "uuid",
+  "status": "in_progress",
+  "meeting_url": "https://meet.google.com/xxx-yyyy-zzz"
+}
 ```
 
 ---
 
-**Ready to start?** → Open **[GOOGLE_MEET_INTEGRATION_SUMMARY.md](./GOOGLE_MEET_INTEGRATION_SUMMARY.md)** 🚀
+### Meeting Management
+
+#### List Meetings
+**GET** `/recall/meetings?user_email={email}`  
+Lists all meetings for a user with filtering options.
+
+**Query Parameters:**
+- `user_email` (required): User's email address
+- `status`: Filter by status (scheduled, in_progress, completed, failed)
+- `limit`: Max results (default: 50)
+
+**Response (200):**
+```json
+{
+  "meetings": [
+    {
+      "meeting_id": "meeting_xxx",
+      "user_email": "user@example.com",
+      "bot_id": "uuid",
+      "status": "completed",
+      "meeting_platform": "google_meet",
+      "scheduled_start": "2025-10-21T10:00:00Z"
+    }
+  ],
+  "count": 10
+}
+```
+
+---
+
+#### Get Meeting Details
+**GET** `/recall/meetings/{meeting_id}`  
+Retrieves full details for a specific meeting.
+
+**Response (200):**
+```json
+{
+  "meeting_id": "meeting_xxx",
+  "bot_id": "uuid",
+  "user_email": "user@example.com",
+  "meeting_url": "https://meet.google.com/xxx-yyyy-zzz",
+  "meeting_title": "Weekly Standup",
+  "status": "completed",
+  "bot_status": "done",
+  "scheduled_start": "2025-10-21T10:00:00Z",
+  "actual_start": "2025-10-21T10:01:00Z",
+  "actual_end": "2025-10-21T10:45:00Z"
+}
+```
+
+---
+
+#### List Completed Meetings
+**GET** `/recall/completed_meetings?user_id={guid}`  
+Lists completed meetings with transcripts for a user.
+
+**Query Parameters:**
+- `user_id` (required): User GUID
+- `limit`: Max results (default: 50)
+
+**Response (200):**
+```json
+{
+  "meetings": [
+    {
+      "meeting_id": "meeting_xxx",
+      "meeting_title": "Weekly Standup",
+      "completed_at": "2025-10-21T10:45:00Z",
+      "word_count": 5000,
+      "has_extraction": true
+    }
+  ]
+}
+```
+
+---
+
+### Transcript Management
+
+#### Get Transcript
+**GET** `/recall/transcript/{meeting_id}`  
+Retrieves the full transcript for a meeting.
+
+**Response (200):**
+```json
+{
+  "meeting_id": "meeting_xxx",
+  "transcript_data": [
+    {
+      "speaker": "John Smith",
+      "text": "Let's start the meeting",
+      "timestamp": 0.5,
+      "words": [{"text": "Let's", "start": 0.5, "end": 0.8}]
+    }
+  ],
+  "participants": ["John Smith", "Jane Doe"],
+  "word_count": 5000,
+  "created_at": "2025-10-21T10:46:00Z"
+}
+```
+
+---
+
+#### Apply Template to Transcript
+**POST** `/recall/transcript/{meeting_id}/apply-template`  
+Applies an AI extraction template to a meeting transcript.
+
+**Request:**
+```json
+{
+  "template_id": "template_xxx",
+  "user_id": "guid"
+}
+```
+
+**Response (200):**
+```json
+{
+  "message": "Template applied successfully",
+  "extraction_id": "extraction_xxx",
+  "status": "processing"
+}
+```
+
+---
+
+#### Get Extraction
+**GET** `/recall/extraction/{meeting_id}`  
+Retrieves AI-extracted insights from a meeting.
+
+**Response (200):**
+```json
+{
+  "meeting_id": "meeting_xxx",
+  "extraction_results": {
+    "summary": "Meeting summary...",
+    "action_items": ["Task 1", "Task 2"],
+    "key_decisions": ["Decision 1"]
+  },
+  "template_id": "template_xxx",
+  "created_at": "2025-10-21T10:50:00Z"
+}
+```
+
+---
+
+### Template Management
+
+#### Create Template
+**POST** `/recall/templates`  
+Creates a new AI extraction template.
+
+**Request:**
+```json
+{
+  "user_id": "guid",
+  "client_id": "org-id",
+  "template_name": "Weekly Standup Template",
+  "prompt": "Extract action items and blockers",
+  "output_schema": {
+    "action_items": "array",
+    "blockers": "array"
+  }
+}
+```
+
+**Response (201):**
+```json
+{
+  "template_id": "template_xxx",
+  "template_name": "Weekly Standup Template",
+  "created_at": "2025-10-21T09:00:00Z"
+}
+```
+
+---
+
+#### List Templates
+**GET** `/recall/templates?user_id={guid}`  
+Lists all templates for a user.
+
+**Response (200):**
+```json
+{
+  "templates": [
+    {
+      "template_id": "template_xxx",
+      "template_name": "Weekly Standup Template",
+      "created_at": "2025-10-21T09:00:00Z"
+    }
+  ]
+}
+```
+
+---
+
+#### Get Template
+**GET** `/recall/templates/{template_id}`  
+Retrieves a specific template.
+
+**Response (200):**
+```json
+{
+  "template_id": "template_xxx",
+  "template_name": "Weekly Standup Template",
+  "prompt": "Extract action items and blockers",
+  "output_schema": {"action_items": "array"},
+  "created_at": "2025-10-21T09:00:00Z"
+}
+```
+
+---
+
+#### Update Template
+**PATCH** `/recall/templates/{template_id}`  
+Updates an existing template.
+
+**Request:**
+```json
+{
+  "template_name": "Updated Template Name",
+  "prompt": "Updated prompt"
+}
+```
+
+**Response (200):**
+```json
+{
+  "message": "Template updated successfully",
+  "template_id": "template_xxx"
+}
+```
+
+---
+
+#### Delete Template
+**DELETE** `/recall/templates/{template_id}`  
+Deletes a template.
+
+**Response (200):**
+```json
+{
+  "message": "Template deleted successfully"
+}
+```
+
+---
+
+### User Settings
+
+#### Get Settings
+**GET** `/recall/settings/{user_id}`  
+Retrieves user's Recall settings.
+
+**Response (200):**
+```json
+{
+  "user_id": "guid",
+  "settings": {
+    "anonymisation": false,
+    "default_template_id": "template_xxx",
+    "auto_schedule_bots": true
+  }
+}
+```
+
+---
+
+#### Update Settings
+**PATCH** `/recall/settings/{user_id}`  
+Updates user's Recall settings.
+
+**Request:**
+```json
+{
+  "settings": {
+    "anonymisation": true,
+    "auto_schedule_bots": false
+  }
+}
+```
+
+**Response (200):**
+```json
+{
+  "message": "Settings updated successfully",
+  "user_id": "guid"
+}
+```
+
+---
+
+### Calendar Integration
+
+#### Initialize OAuth
+**POST** `/recall/calendar/oauth/init`  
+Initiates OAuth flow for calendar connection (Microsoft 365 or Google Calendar).
+
+**Request:**
+```json
+{
+  "user_id": "guid",
+  "client_id": "org-id",
+  "provider": "google_calendar",
+  "redirect_uri": "https://app.webuildyourai.ai/calendar/callback"
+}
+```
+
+**Response (200):**
+```json
+{
+  "authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?...",
+  "state": "state_token_xxx"
+}
+```
+
+---
+
+#### OAuth Callback
+**GET** `/recall/calendar/oauth/callback?code={code}&state={state}`  
+Handles OAuth callback and completes calendar connection.
+
+**Response (302):** Redirects to frontend with success/error
+
+---
+
+#### Disconnect Calendar
+**DELETE** `/recall/calendar/disconnect?user_id={guid}`  
+Disconnects user's calendar integration.
+
+**Response (200):**
+```json
+{
+  "message": "Calendar disconnected successfully",
+  "user_id": "guid"
+}
+```
+
+---
+
+#### Get Calendar Profiles
+**GET** `/recall/calendar-profiles/{user_id}`  
+Lists all connected calendar profiles for a user.
+
+**Response (200):**
+```json
+{
+  "profiles": [
+    {
+      "calendar_id": "cal_xxx",
+      "provider": "google_calendar",
+      "email": "user@gmail.com",
+      "status": "connected",
+      "created_at": "2025-10-20T12:00:00Z"
+    }
+  ]
+}
+```
+
+---
+
+#### List Calendar Events
+**GET** `/recall/calendar/events?user_id={guid}&start_date={iso}&end_date={iso}`  
+Lists calendar events with meeting URLs.
+
+**Query Parameters:**
+- `user_id` (required): User GUID
+- `start_date`: ISO datetime (default: now)
+- `end_date`: ISO datetime (default: 7 days from now)
+
+**Response (200):**
+```json
+{
+  "events": [
+    {
+      "event_id": "event_xxx",
+      "title": "Weekly Standup",
+      "start_time": "2025-10-21T10:00:00Z",
+      "end_time": "2025-10-21T10:30:00Z",
+      "meeting_url": "https://meet.google.com/xxx-yyyy-zzz",
+      "bot_scheduled": false
+    }
+  ]
+}
+```
+
+---
+
+#### Schedule Bot for Event
+**POST** `/recall/calendar/event/{event_id}/bot`  
+Schedules a bot for a specific calendar event.
+
+**Request:**
+```json
+{
+  "user_id": "guid",
+  "bot_config": {}
+}
+```
+
+**Response (201):**
+```json
+{
+  "message": "Bot scheduled for event",
+  "bot_id": "uuid",
+  "event_id": "event_xxx"
+}
+```
+
+---
+
+#### Remove Bot from Event
+**DELETE** `/recall/calendar/event/{event_id}/bot?user_id={guid}`  
+Removes scheduled bot from a calendar event.
+
+**Response (200):**
+```json
+{
+  "message": "Bot removed from event",
+  "event_id": "event_xxx"
+}
+```
+
+---
+
+### Utility Endpoints
+
+#### Generate Prompt
+**POST** `/recall/generate-prompt`  
+Generates an AI extraction prompt using OpenAI Agents.
+
+**Request:**
+```json
+{
+  "user_input": "Extract action items and decisions",
+  "context": "Weekly team standup meeting"
+}
+```
+
+**Response (200):**
+```json
+{
+  "generated_prompt": "# Action Items Extraction\n\n...",
+  "output_schema": {
+    "action_items": "array",
+    "decisions": "array"
+  }
+}
+```
+
+---
+
+#### Webhook Handler
+**POST** `/recall/webhook`  
+Receives webhooks from Recall.ai (Svix signature verification required).
+
+**Auth:** Anonymous (verified via Svix signature)
+
+**Events Handled:**
+- `bot.done` - Bot finished, transcript ready
+- `bot.fatal` - Bot failed to join
+- `bot.recording_permission_denied` - Recording denied by host
+- `bot.in_call_recording` - Bot actively recording
+- `bot.in_waiting_room` - Bot waiting for admission
+- `transcript.done` - Transcript generation complete
+- `transcript.failed` - Transcript generation failed
+- `calendar.sync_events` - Calendar events updated
+- `calendar.update` - Calendar status changed
+- `slack_team.invited` - Slack workspace connected
+- `slack_team.access_revoked` - Slack workspace disconnected
+
+**Response (200):** `OK`
+
+---
+
+#### CORS Options Handler
+**OPTIONS** `/recall/{*path}`  
+Handles CORS preflight requests for all recall routes.
+
+**Response (200):** Headers configured for CORS
+
+---
+
+## Background Jobs
+
+### Timer Triggers
+
+#### Schedule Upcoming Bots
+**Schedule:** Every 5 minutes (`0 */5 * * * *`)  
+Automatically schedules bots for upcoming calendar meetings (next 60 minutes).
+
+---
+
+#### Sync Calendar Events
+**Schedule:** Every 30 minutes (`0 */30 * * * *`)  
+Syncs calendar events from connected calendars and schedules urgent bots.
+
+---
+
+### Service Bus Triggers
+
+#### Preprocess Transcript
+**Queue:** `recall-preprocessing`  
+**Trigger:** Service Bus message  
+Preprocesses transcripts after meeting completion (cleanup, formatting).
+
+---
+
+#### Process AI Extraction
+**Queue:** `recall-extraction`  
+**Trigger:** Service Bus message  
+Executes AI extraction on transcripts using OpenAI Agents.
+
+---
+
+## Data Models
+
+### Meeting Record
+```json
+{
+  "id": "meeting_xxx",
+  "meeting_id": "meeting_xxx",
+  "user_id": "guid",
+  "client_id": "org-id",
+  "bot_id": "uuid",
+  "calendar_event_id": "event_xxx",
+  "meeting_url": "https://meet.google.com/xxx",
+  "meeting_title": "Weekly Standup",
+  "meeting_platform": "google_meet",
+  "status": "completed",
+  "bot_status": "done",
+  "bot_scheduled": true,
+  "scheduled_start": "2025-10-21T10:00:00Z",
+  "actual_start": "2025-10-21T10:01:00Z",
+  "actual_end": "2025-10-21T10:45:00Z",
+  "is_deleted": false,
+  "created_at": "2025-10-20T15:00:00Z",
+  "updated_at": "2025-10-21T10:46:00Z"
+}
+```
+
+### Transcript Record
+```json
+{
+  "id": "transcript_meeting_xxx",
+  "meeting_id": "meeting_xxx",
+  "user_id": "guid",
+  "client_id": "org-id",
+  "bot_id": "uuid",
+  "transcript_data": [...],
+  "participants": ["John Smith", "Jane Doe"],
+  "word_count": 5000,
+  "created_at": "2025-10-21T10:46:00Z"
+}
+```
+
+### Template Record
+```json
+{
+  "id": "template_xxx",
+  "template_id": "template_xxx",
+  "user_id": "guid",
+  "client_id": "org-id",
+  "template_name": "Weekly Standup",
+  "prompt": "Extract action items...",
+  "output_schema": {},
+  "is_deleted": false,
+  "created_at": "2025-10-20T09:00:00Z"
+}
+```
+
+### Settings Record
+```json
+{
+  "id": "guid",
+  "user_id": "guid",
+  "client_id": "org-id",
+  "settings": {
+    "anonymisation": false,
+    "default_template_id": "template_xxx",
+    "auto_schedule_bots": true
+  },
+  "created_at": "2025-10-20T12:00:00Z",
+  "updated_at": "2025-10-21T09:00:00Z"
+}
+```
+
+### Calendar User Record
+```json
+{
+  "id": "guid",
+  "user_id": "guid",
+  "client_id": "org-id",
+  "calendar_id": "cal_xxx",
+  "calendar_provider": "google_calendar",
+  "calendar_email": "user@gmail.com",
+  "calendar_connected": true,
+  "calendar_status": "connected",
+  "created_at": "2025-10-20T12:00:00Z",
+  "updated_at": "2025-10-21T09:00:00Z"
+}
+```
+
+---
+
+## Key Vault Secrets
+
+Required secrets (hyphenated naming convention):
+- `RECALL-API-KEY` - Recall.ai API key
+- `RECALL-WEBHOOK-SECRET` - Svix webhook signature secret
+- `GOOGLE-OAUTH-CLIENT-ID` - Google Calendar OAuth client ID
+- `GOOGLE-OAUTH-CLIENT-SECRET` - Google Calendar OAuth secret
+- `MICROSOFT-OAUTH-CLIENT-ID` - Microsoft 365 OAuth client ID
+- `MICROSOFT-OAUTH-CLIENT-SECRET` - Microsoft 365 OAuth secret
+- `SERVICE-BUS-CONN` - Azure Service Bus connection string
+- `OPENAI-API-KEY` - OpenAI API key for AI extraction
+
+---
+
+## CORS Configuration
+
+Configured in `host.json`:
+```json
+{
+  "extensions": {
+    "http": {
+      "routePrefix": ""
+    }
+  }
+}
+```
+
+CORS headers set in function responses:
+- `Access-Control-Allow-Origin: *`
+- `Access-Control-Allow-Methods: GET, POST, PATCH, DELETE, OPTIONS`
+- `Access-Control-Allow-Headers: Content-Type, Authorization`
+
+---
+
+## Environment Variables
+
+- `COSMOS_ENDPOINT` - Cosmos DB endpoint URL
+- `COSMOS_KEY` - Cosmos DB primary key
+- `KEY_VAULT_NAME` - Azure Key Vault name
+- `APPLICATIONINSIGHTS_CONNECTION_STRING` - App Insights connection
+- `SERVICE_BUS_CONN` - Service Bus connection (also in Key Vault)
+
+---
+
+## Error Handling
+
+All endpoints return consistent error responses:
+
+**400 Bad Request:**
+```json
+{
+  "error": "Invalid request body",
+  "details": "user_id is required"
+}
+```
+
+**401 Unauthorized:**
+```json
+{
+  "error": "Authentication failed",
+  "details": "Invalid function key"
+}
+```
+
+**404 Not Found:**
+```json
+{
+  "error": "Resource not found",
+  "details": "Meeting meeting_xxx does not exist"
+}
+```
+
+**500 Internal Server Error:**
+```json
+{
+  "error": "Internal server error",
+  "details": "Failed to connect to Cosmos DB"
+}
+```
+
+---
+
+## Logging
+
+Structured logging with correlation IDs:
+```python
+log_structured(
+    correlation_id="meeting_xxx",
+    event_type="bot_created",
+    data={"bot_id": "uuid", "user_id": "guid"}
+)
+```
+
+**Log Levels:**
+- Production: `Warning` (minimal logging)
+- Sandbox: `Information` (detailed logging)
+
+---
+
+## Testing
+
+Import `Recall_API_Complete.postman_collection.json` for comprehensive endpoint testing.
+
+**Test Workflow:**
+1. Initialize OAuth → Connect calendar
+2. List calendar events
+3. Schedule bot for event
+4. Wait for meeting completion
+5. Retrieve transcript
+6. Apply template for AI extraction
+7. Retrieve extraction results
+
+---
+
+## Deployment
+
+**Production:** `https://app.webuildyourai.ai/recall`  
+**Staging:** `https://app-staging.webuildyourai.ai/recall`
+
+**CI/CD:** GitHub Actions workflows in `.github/workflows/`
+- `deploy-production.yml` - Deploys to production on main branch
+- `deploy-sandbox.yml` - Deploys to staging on sandbox branch
+
+---
+
+## Dependencies
+
+Core packages (see `requirements.txt`):
+- `azure-functions` - Azure Functions runtime
+- `azure-cosmos` - Cosmos DB client
+- `azure-keyvault-secrets` - Key Vault access
+- `azure-servicebus` - Service Bus messaging
+- `httpx` - HTTP client for Recall.ai API
+- `pydantic` - Data validation
+- `openai-agents` - OpenAI Agents SDK
+- `svix` - Webhook signature verification
+
+---
+
+## Support
+
+**Logs:** Azure Application Insights (search for `[RECALL]` prefix)  
+**Monitoring:** Azure Portal → Function App → Metrics  
+**Database:** Cosmos DB → `webuildyourai` database
+
+---
+
+**Last Updated:** 2025-12-09  
+**Version:** 2.0 (Python 3.12, Azure Functions V2)

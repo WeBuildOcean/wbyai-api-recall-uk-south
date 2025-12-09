@@ -166,7 +166,7 @@ async def handle_bot_done(event_data: dict):
     
     logger.info(f"Processing bot.done for bot_id: {bot_id}, transcript_id: {transcript_id}")
     
-    # Find associated meeting record
+    # Find ALL associated meeting records (may be multiple users in same meeting)
     meetings_container = get_cosmos_container("recall-meetings")
     query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
     meetings = list(meetings_container.query_items(query, enable_cross_partition_query=True))
@@ -175,10 +175,13 @@ async def handle_bot_done(event_data: dict):
         logger.warning(f"No meeting record found for bot_id: {bot_id}")
         return
     
-    meeting = meetings[0]
-    meeting_id = meeting["meeting_id"]
-    user_id = meeting.get("user_id")
-    client_id = meeting.get("client_id", "default")
+    logger.info(f"Found {len(meetings)} meeting record(s) for bot_id: {bot_id}")
+    
+    # Use FIRST meeting's details for transcript storage (primary record)
+    primary_meeting = meetings[0]
+    meeting_id = primary_meeting["meeting_id"]
+    user_id = primary_meeting.get("user_id")
+    client_id = primary_meeting.get("client_id", "default")
     
     # Retrieve bot details to get transcript_id from media_shortcuts
     if not transcript_id:
@@ -205,10 +208,12 @@ async def handle_bot_done(event_data: dict):
     # Check if we have transcript_id
     if not transcript_id:
         logger.error(f"No transcript_id found for bot {bot_id}")
-        meeting["status"] = "completed_no_transcript"
-        meeting["error_message"] = "No transcript_id available"
-        meeting["updated_at"] = datetime.utcnow().isoformat()
-        meetings_container.upsert_item(meeting)
+        # Update ALL meetings for this bot
+        for meeting in meetings:
+            meeting["status"] = "completed_no_transcript"
+            meeting["error_message"] = "No transcript_id available"
+            meeting["updated_at"] = datetime.utcnow().isoformat()
+            meetings_container.upsert_item(meeting)
         return
     
     # Fetch transcript metadata using new V1 endpoint
@@ -221,10 +226,12 @@ async def handle_bot_done(event_data: dict):
         
         if not download_url:
             logger.error(f"No download_url in transcript response for {transcript_id}")
-            meeting["status"] = "completed_no_transcript"
-            meeting["error_message"] = "No download_url in transcript response"
-            meeting["updated_at"] = datetime.utcnow().isoformat()
-            meetings_container.upsert_item(meeting)
+            # Update ALL meetings for this bot
+            for meeting in meetings:
+                meeting["status"] = "completed_no_transcript"
+                meeting["error_message"] = "No download_url in transcript response"
+                meeting["updated_at"] = datetime.utcnow().isoformat()
+                meetings_container.upsert_item(meeting)
             return
         
         # Download actual transcript data from S3 URL
@@ -238,11 +245,12 @@ async def handle_bot_done(event_data: dict):
         
     except Exception as e:
         logger.error(f"Failed to fetch transcript for {transcript_id}: {e}")
-        # Mark meeting as completed but with error
-        meeting["status"] = "completed_no_transcript"
-        meeting["error_message"] = str(e)
-        meeting["updated_at"] = datetime.utcnow().isoformat()
-        meetings_container.upsert_item(meeting)
+        # Mark ALL meetings as completed but with error
+        for meeting in meetings:
+            meeting["status"] = "completed_no_transcript"
+            meeting["error_message"] = str(e)
+            meeting["updated_at"] = datetime.utcnow().isoformat()
+            meetings_container.upsert_item(meeting)
         return
     
     # Check user settings for anonymization
@@ -263,9 +271,12 @@ async def handle_bot_done(event_data: dict):
         transcript_data = anonymize_transcript(transcript_data)
     
     # Store transcript record (with or without anonymization)
+    # Use bot_id as the shared transcript identifier so all users reference same transcript
+    shared_transcript_id = f"transcript_{bot_id}"
+    
     transcript_record = TranscriptRecord(
-        id=f"transcript_{meeting_id}",
-        meeting_id=meeting_id,
+        id=shared_transcript_id,
+        meeting_id=meeting_id,  # Primary meeting_id for legacy compatibility
         bot_id=bot_id,
         user_id=user_id,
         client_id=client_id,
@@ -281,9 +292,9 @@ async def handle_bot_done(event_data: dict):
     transcript_doc["created_at"] = transcript_record.created_at.isoformat()
     transcripts_container.upsert_item(transcript_doc)
     
-    logger.info(f"Transcript stored for meeting {meeting_id}")
+    logger.info(f"Shared transcript stored with ID: {shared_transcript_id}")
     
-    # Write analytics to recall-agent-actions container
+    # Write analytics to recall-agent-actions container (ONCE per bot)
     try:
         from datetime import datetime as dt
         
@@ -299,10 +310,10 @@ async def handle_bot_done(event_data: dict):
             end_time = dt.fromisoformat(completed_at.replace('Z', '+00:00'))
             duration_seconds = int((end_time - start_time).total_seconds())
         
-        # Create analytics record
+        # Create analytics record using bot_id (not meeting_id) for uniqueness
         analytics_doc = {
-            "id": f"action_{meeting_id}",
-            "meeting_id": meeting_id,
+            "id": f"action_{bot_id}",
+            "meeting_id": meeting_id,  # Primary meeting for reference
             "bot_id": bot_id,
             "user_id": user_id,
             "client_id": client_id,
@@ -311,17 +322,18 @@ async def handle_bot_done(event_data: dict):
             "started_at": started_at,
             "completed_at": completed_at,
             "word_count": transcript_record.word_count,
+            "participant_count": len(meetings),  # Number of users in meeting
             "created_at": datetime.utcnow().isoformat()
         }
         
         analytics_container.upsert_item(analytics_doc)
-        logger.info(f"Analytics recorded for meeting {meeting_id}: {duration_seconds}s, {len(transcript_record.participants)} participants")
+        logger.info(f"Analytics recorded for bot {bot_id}: {duration_seconds}s, {len(meetings)} users, {len(transcript_record.participants)} participants")
         
     except Exception as e:
         logger.error(f"Failed to write analytics: {e}")
         # Don't fail webhook if analytics write fails
     
-    # Queue preprocessing (async, non-blocking)
+    # Queue preprocessing ONCE (async, non-blocking)
     try:
         from azure.servicebus.aio import ServiceBusClient
         from azure.servicebus import ServiceBusMessage
@@ -329,13 +341,14 @@ async def handle_bot_done(event_data: dict):
         service_bus_conn = get_secret("SERVICE-BUS-CONN")  # Hyphen in Key Vault
         queue_name = "recall-preprocessing"
         
-        # Create message for preprocessing
+        # Create message for preprocessing using shared transcript ID
         message_body = {
-            "meeting_id": meeting_id,
+            "meeting_id": meeting_id,  # Primary meeting for reference
             "bot_id": bot_id,
             "user_id": user_id,
             "client_id": client_id,
-            "transcript_id": f"transcript_{meeting_id}"
+            "transcript_id": shared_transcript_id,  # Shared transcript ID
+            "all_meeting_ids": [m["meeting_id"] for m in meetings]  # All meetings to update
         }
         
         async with ServiceBusClient.from_connection_string(service_bus_conn) as client:
@@ -343,31 +356,36 @@ async def handle_bot_done(event_data: dict):
             async with sender:
                 message = ServiceBusMessage(json.dumps(message_body))
                 await sender.send_messages(message)
-                logger.info(f"Preprocessing queued for meeting {meeting_id}")
+                logger.info(f"Preprocessing queued for bot {bot_id} with {len(meetings)} meeting(s)")
         
     except Exception as e:
         logger.error(f"Failed to queue preprocessing: {e}")
         # Don't fail the webhook - transcript is already stored
         # Preprocessing can be triggered manually later
     
-    # Update meeting status
-    meeting["status"] = "completed"
-    meeting["bot_status"] = "done"
-    meeting["actual_end"] = datetime.utcnow().isoformat()
-    meeting["updated_at"] = datetime.utcnow().isoformat()
-    meetings_container.upsert_item(meeting)
+    # Update ALL meeting records with completion status
+    actual_end = datetime.utcnow().isoformat()
+    for meeting in meetings:
+        meeting["status"] = "completed"
+        meeting["bot_status"] = "done"
+        meeting["actual_end"] = actual_end
+        meeting["updated_at"] = actual_end
+        meeting["shared_transcript_id"] = shared_transcript_id  # Reference to shared transcript
+        meetings_container.upsert_item(meeting)
+        logger.info(f"Updated meeting {meeting['meeting_id']} for user {meeting['user_id']}")
     
     log_structured(
-        correlation_id=meeting_id,
+        correlation_id=bot_id,
         event_type="transcript_processed",
         data={
             "bot_id": bot_id,
-            "user_id": user_id,
-            "word_count": transcript_record.word_count
+            "meeting_count": len(meetings),
+            "word_count": transcript_record.word_count,
+            "shared_transcript_id": shared_transcript_id
         }
     )
     
-    logger.info(f"Transcript processed successfully for meeting_id: {meeting_id}")
+    logger.info(f"Transcript processed successfully for bot {bot_id}: {len(meetings)} meeting(s) updated")
 
 
 async def handle_bot_fatal(event_data: dict):
@@ -389,31 +407,30 @@ async def handle_bot_fatal(event_data: dict):
     
     logger.error(f"Bot fatal error: bot_id={bot_id}, sub_code={sub_code}")
     
-    # Find and update meeting record
+    # Find and update ALL meeting records
     meetings_container = get_cosmos_container("recall-meetings")
     query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
     meetings = list(meetings_container.query_items(query, enable_cross_partition_query=True))
     
     if meetings:
-        meeting = meetings[0]
-        meeting["status"] = "failed"
-        meeting["bot_status"] = "fatal"
-        meeting["error_message"] = f"Bot fatal error: {sub_code}"
-        meeting["error_code"] = sub_code
-        meeting["updated_at"] = datetime.utcnow().isoformat()
-        meetings_container.upsert_item(meeting)
+        for meeting in meetings:
+            meeting["status"] = "failed"
+            meeting["bot_status"] = "fatal"
+            meeting["error_message"] = f"Bot fatal error: {sub_code}"
+            meeting["error_code"] = sub_code
+            meeting["updated_at"] = datetime.utcnow().isoformat()
+            meetings_container.upsert_item(meeting)
+            logger.info(f"Meeting {meeting['meeting_id']} marked as failed due to bot fatal error")
         
         log_structured(
-            correlation_id=meeting["meeting_id"],
+            correlation_id=bot_id,
             event_type="bot_fatal",
             data={
                 "bot_id": bot_id,
                 "sub_code": sub_code,
-                "user_id": meeting.get("user_id")
+                "meeting_count": len(meetings)
             }
         )
-        
-        logger.info(f"Meeting {meeting['meeting_id']} marked as failed due to bot fatal error")
 
 
 async def handle_recording_permission_denied(event_data: dict):
@@ -435,27 +452,27 @@ async def handle_recording_permission_denied(event_data: dict):
     
     logger.warning(f"Recording permission denied: bot_id={bot_id}, sub_code={sub_code}")
     
-    # Update meeting record
+    # Update ALL meeting records
     meetings_container = get_cosmos_container("recall-meetings")
     query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
     meetings = list(meetings_container.query_items(query, enable_cross_partition_query=True))
     
     if meetings:
-        meeting = meetings[0]
-        meeting["status"] = "failed"
-        meeting["bot_status"] = "recording_denied"
-        meeting["error_message"] = f"Recording permission denied: {sub_code}"
-        meeting["error_code"] = sub_code
-        meeting["updated_at"] = datetime.utcnow().isoformat()
-        meetings_container.upsert_item(meeting)
+        for meeting in meetings:
+            meeting["status"] = "failed"
+            meeting["bot_status"] = "recording_denied"
+            meeting["error_message"] = f"Recording permission denied: {sub_code}"
+            meeting["error_code"] = sub_code
+            meeting["updated_at"] = datetime.utcnow().isoformat()
+            meetings_container.upsert_item(meeting)
         
         log_structured(
-            correlation_id=meeting["meeting_id"],
+            correlation_id=bot_id,
             event_type="recording_permission_denied",
             data={
                 "bot_id": bot_id,
                 "sub_code": sub_code,
-                "user_id": meeting.get("user_id")
+                "meeting_count": len(meetings)
             }
         )
 
@@ -472,25 +489,28 @@ async def handle_bot_in_call_recording(event_data: dict):
     
     logger.info(f"Bot in call recording: {bot_id}")
     
-    # Update meeting status to in_progress
+    # Update ALL meeting records to in_progress
     meetings_container = get_cosmos_container("recall-meetings")
     query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
     meetings = list(meetings_container.query_items(query, enable_cross_partition_query=True))
     
     if meetings:
-        meeting = meetings[0]
-        meeting["status"] = "in_progress"
-        meeting["bot_status"] = "recording"
-        meeting["actual_start"] = datetime.utcnow().isoformat()
-        meeting["updated_at"] = datetime.utcnow().isoformat()
-        
-        # Fetch meeting title from metadata
+        # Fetch meeting title from metadata ONCE
         meeting_title = await fetch_meeting_metadata(bot_id)
         if meeting_title:
-            meeting["meeting_title"] = meeting_title
             logger.info(f"Meeting title fetched for {bot_id}: {meeting_title}")
         
-        meetings_container.upsert_item(meeting)
+        actual_start = datetime.utcnow().isoformat()
+        for meeting in meetings:
+            meeting["status"] = "in_progress"
+            meeting["bot_status"] = "recording"
+            meeting["actual_start"] = actual_start
+            meeting["updated_at"] = actual_start
+            
+            if meeting_title:
+                meeting["meeting_title"] = meeting_title
+            
+            meetings_container.upsert_item(meeting)
 
 
 async def handle_bot_in_waiting_room(event_data: dict):
@@ -507,10 +527,11 @@ async def handle_bot_in_waiting_room(event_data: dict):
     meetings = list(meetings_container.query_items(query, enable_cross_partition_query=True))
     
     if meetings:
-        meeting = meetings[0]
-        meeting["bot_status"] = "waiting_room"
-        meeting["updated_at"] = datetime.utcnow().isoformat()
-        meetings_container.upsert_item(meeting)
+        updated_at = datetime.utcnow().isoformat()
+        for meeting in meetings:
+            meeting["bot_status"] = "waiting_room"
+            meeting["updated_at"] = updated_at
+            meetings_container.upsert_item(meeting)
 
 
 async def handle_transcript_done(event_data: dict):
@@ -542,17 +563,18 @@ async def handle_transcript_failed(event_data: dict):
     
     logger.error(f"Transcript failed: bot_id={bot_id}, transcript_id={transcript_id}")
     
-    # Mark meeting as completed but with transcript error
+    # Mark ALL meetings as completed but with transcript error
     meetings_container = get_cosmos_container("recall-meetings")
     query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
     meetings = list(meetings_container.query_items(query, enable_cross_partition_query=True))
     
     if meetings:
-        meeting = meetings[0]
-        meeting["status"] = "completed_no_transcript"
-        meeting["error_message"] = "Transcript generation failed"
-        meeting["updated_at"] = datetime.utcnow().isoformat()
-        meetings_container.upsert_item(meeting)
+        updated_at = datetime.utcnow().isoformat()
+        for meeting in meetings:
+            meeting["status"] = "completed_no_transcript"
+            meeting["error_message"] = "Transcript generation failed"
+            meeting["updated_at"] = updated_at
+            meetings_container.upsert_item(meeting)
 
 
 async def handle_calendar_sync_events(event_data: dict):

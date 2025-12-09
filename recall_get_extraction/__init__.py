@@ -3,6 +3,7 @@ HTTP Trigger: Get AI Extraction
 
 GET /api/recall/extraction/{meeting_id}
 Returns the AI extraction document from recall-extractions container
+Handles shared extractions for multi-user meetings
 """
 
 import azure.functions as func
@@ -26,20 +27,52 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         )
     
     try:
-        # Retrieve AI extraction from Cosmos DB
-        extractions_container = get_cosmos_container("recall-extractions")
+        # First, get the meeting record to find the bot_id for shared extraction lookup
+        meetings_container = get_cosmos_container("recall-meetings")
         
         try:
-            extraction_doc = extractions_container.read_item(
-                item=f"extraction_{meeting_id}",
-                partition_key=meeting_id
-            )
+            meeting = meetings_container.read_item(item=meeting_id, partition_key=meeting_id)
         except Exception:
             return func.HttpResponse(
-                json.dumps({"error": "Extraction not found"}),
+                json.dumps({"error": "Meeting not found"}),
                 status_code=404,
                 mimetype="application/json"
             )
+        
+        # Get bot_id to find shared extraction (one extraction per bot, shared by all users)
+        bot_id = meeting.get("bot_id")
+        
+        if not bot_id:
+            return func.HttpResponse(
+                json.dumps({"error": "Meeting has no associated bot_id"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        # Retrieve AI extraction from Cosmos DB using bot_id
+        extractions_container = get_cosmos_container("recall-extractions")
+        
+        try:
+            # Try bot_id-based extraction ID (shared across all users in meeting)
+            extraction_doc = extractions_container.read_item(
+                item=f"extraction_{bot_id}",
+                partition_key=bot_id
+            )
+            logger.info(f"Retrieved shared extraction for bot {bot_id}")
+        except Exception:
+            # Fallback: try legacy meeting-specific extraction ID
+            try:
+                extraction_doc = extractions_container.read_item(
+                    item=f"extraction_{meeting_id}",
+                    partition_key=meeting_id
+                )
+                logger.info(f"Retrieved legacy extraction for meeting {meeting_id}")
+            except Exception:
+                return func.HttpResponse(
+                    json.dumps({"error": "Extraction not found"}),
+                    status_code=404,
+                    mimetype="application/json"
+                )
         
         # Build response payload matching exact format
         response_payload = {
