@@ -18,7 +18,7 @@ import azure.functions as func
 import json
 import logging
 from datetime import datetime
-from shared.utils import get_cosmos_container, log_structured
+from shared.utils import get_cosmos_container, log_structured, get_openai_api_key
 from shared.ai_extraction import AIExtractionService
 
 logger = logging.getLogger(__name__)
@@ -26,6 +26,13 @@ logger = logging.getLogger(__name__)
 
 async def main(msg: func.ServiceBusMessage):
     logger.info('[AI-EXTRACTION] recall_process_ai_extraction triggered')
+    
+    # Initialize OpenAI API key from Key Vault
+    try:
+        get_openai_api_key()
+    except Exception as e:
+        logger.error(f"[AI-EXTRACTION] Failed to retrieve OpenAI API key: {e}")
+        raise
     
     try:
         # Parse message
