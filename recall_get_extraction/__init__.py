@@ -3,7 +3,7 @@ HTTP Trigger: Get AI Extraction
 
 GET /api/recall/extraction/{meeting_id}
 Returns the AI extraction document from recall-extractions container
-Handles shared extractions for multi-user meetings
+Uses bot_id for shared extraction lookup
 """
 
 import azure.functions as func
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 async def main(req: func.HttpRequest) -> func.HttpResponse:
-    logger.info('recall_get_extraction function triggered')
+    logger.info('[RECALL] recall_get_extraction function triggered')
     
     meeting_id = req.route_params.get('meeting_id')
     
@@ -27,54 +27,51 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         )
     
     try:
-        # First, get the meeting record to find the bot_id for shared extraction lookup
+        # Get the meeting record to retrieve bot_id
         meetings_container = get_cosmos_container("recall-meetings")
         
         try:
             meeting = meetings_container.read_item(item=meeting_id, partition_key=meeting_id)
-        except Exception:
+        except Exception as e:
+            logger.error(f"[RECALL] Meeting not found: {meeting_id}")
             return func.HttpResponse(
                 json.dumps({"error": "Meeting not found"}),
                 status_code=404,
                 mimetype="application/json"
             )
         
-        # Get bot_id to find shared extraction (one extraction per bot, shared by all users)
         bot_id = meeting.get("bot_id")
         
         if not bot_id:
+            logger.error(f"[RECALL] Meeting {meeting_id} has no bot_id")
             return func.HttpResponse(
-                json.dumps({"error": "Meeting has no associated bot_id"}),
+                json.dumps({"error": "Meeting has no associated bot"}),
                 status_code=400,
                 mimetype="application/json"
             )
         
-        # Retrieve AI extraction from Cosmos DB using bot_id
+        # Query extractions container by bot_id
         extractions_container = get_cosmos_container("recall-extractions")
         
-        try:
-            # Try bot_id-based extraction ID (shared across all users in meeting)
-            extraction_doc = extractions_container.read_item(
-                item=f"extraction_{bot_id}",
-                partition_key=bot_id
-            )
-            logger.info(f"Retrieved shared extraction for bot {bot_id}")
-        except Exception:
-            # Fallback: try legacy meeting-specific extraction ID
-            try:
-                extraction_doc = extractions_container.read_item(
-                    item=f"extraction_{meeting_id}",
-                    partition_key=meeting_id
-                )
-                logger.info(f"Retrieved legacy extraction for meeting {meeting_id}")
-            except Exception:
-                return func.HttpResponse(
-                    json.dumps({"error": "Extraction not found"}),
-                    status_code=404,
-                    mimetype="application/json"
-                )
+        query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
         
-        # Build response payload matching exact format
+        results = list(extractions_container.query_items(
+            query=query,
+            enable_cross_partition_query=True
+        ))
+        
+        if not results:
+            logger.error(f"[RECALL] Extraction not found for bot_id: {bot_id}")
+            return func.HttpResponse(
+                json.dumps({"error": "Extraction not found"}),
+                status_code=404,
+                mimetype="application/json"
+            )
+        
+        extraction_doc = results[0]
+        logger.info(f"[RECALL] Retrieved extraction for bot_id: {bot_id}")
+        
+        # Build response payload
         response_payload = {
             "id": extraction_doc.get("id"),
             "meeting_id": extraction_doc.get("meeting_id"),
@@ -94,7 +91,7 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         )
         
     except Exception as e:
-        logger.error(f"Failed to retrieve extraction: {e}")
+        logger.error(f"[RECALL] Failed to retrieve extraction: {e}")
         return func.HttpResponse(
             json.dumps({"error": str(e)}),
             status_code=500,

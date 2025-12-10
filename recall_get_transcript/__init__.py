@@ -3,7 +3,7 @@ HTTP Trigger: Get Transcript
 
 GET /api/recall/transcript/{meeting_id}
 Returns the preprocessed transcript document from recall-preprocessed container
-Handles shared transcripts for multi-user meetings
+Uses bot_id for shared transcript lookup
 """
 
 import azure.functions as func
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 async def main(req: func.HttpRequest) -> func.HttpResponse:
-    logger.info('recall_get_transcript function triggered')
+    logger.info('[RECALL] recall_get_transcript function triggered')
     
     meeting_id = req.route_params.get('meeting_id')
     
@@ -27,57 +27,51 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         )
     
     try:
-        # First, get the meeting record to find the shared_transcript_id
+        # Get the meeting record to retrieve bot_id
         meetings_container = get_cosmos_container("recall-meetings")
         
         try:
             meeting = meetings_container.read_item(item=meeting_id, partition_key=meeting_id)
-        except Exception:
+        except Exception as e:
+            logger.error(f"[RECALL] Meeting not found: {meeting_id}")
             return func.HttpResponse(
                 json.dumps({"error": "Meeting not found"}),
                 status_code=404,
                 mimetype="application/json"
             )
         
-        # Check if meeting has shared_transcript_id (new multi-user meetings)
-        # Otherwise fall back to bot_id for shared transcript lookup
-        shared_transcript_id = meeting.get("shared_transcript_id")
         bot_id = meeting.get("bot_id")
         
-        if not shared_transcript_id and bot_id:
-            # Legacy: try bot_id-based transcript ID
-            shared_transcript_id = f"transcript_{bot_id}"
-            logger.info(f"Using bot_id-based transcript ID: {shared_transcript_id}")
-        elif not shared_transcript_id:
-            # Very old: try meeting_id-based transcript ID (legacy)
-            shared_transcript_id = f"extraction_{meeting_id}"
-            logger.info(f"Using legacy meeting_id-based transcript ID: {shared_transcript_id}")
+        if not bot_id:
+            logger.error(f"[RECALL] Meeting {meeting_id} has no bot_id")
+            return func.HttpResponse(
+                json.dumps({"error": "Meeting has no associated bot"}),
+                status_code=400,
+                mimetype="application/json"
+            )
         
-        # Retrieve preprocessed document from Cosmos DB using shared transcript ID
+        # Query preprocessed container by bot_id
         preprocessed_container = get_cosmos_container("recall-preprocessed")
         
-        try:
-            # Try with the determined shared_transcript_id
-            preprocessed_doc = preprocessed_container.read_item(
-                item=shared_transcript_id,
-                partition_key=bot_id if bot_id else meeting_id
-            )
-        except Exception:
-            # Fallback: try legacy meeting-specific extraction ID
-            try:
-                preprocessed_doc = preprocessed_container.read_item(
-                    item=f"extraction_{meeting_id}",
-                    partition_key=meeting_id
-                )
-                logger.info(f"Retrieved legacy transcript for meeting {meeting_id}")
-            except Exception:
-                return func.HttpResponse(
-                    json.dumps({"error": "Transcript not found"}),
-                    status_code=404,
-                    mimetype="application/json"
-                )
+        query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
         
-        # Build response payload matching exact format
+        results = list(preprocessed_container.query_items(
+            query=query,
+            enable_cross_partition_query=True
+        ))
+        
+        if not results:
+            logger.error(f"[RECALL] Transcript not found for bot_id: {bot_id}")
+            return func.HttpResponse(
+                json.dumps({"error": "Transcript not found"}),
+                status_code=404,
+                mimetype="application/json"
+            )
+        
+        preprocessed_doc = results[0]
+        logger.info(f"[RECALL] Retrieved transcript for bot_id: {bot_id}")
+        
+        # Build response payload
         response_payload = {
             "id": preprocessed_doc.get("id"),
             "meeting_id": preprocessed_doc.get("meeting_id"),
@@ -85,8 +79,7 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
             "user_id": preprocessed_doc.get("user_id"),
             "client_id": preprocessed_doc.get("client_id"),
             "semantic_input": preprocessed_doc.get("semantic_input", {}),
-            "created_at": preprocessed_doc.get("created_at"),
-            "shared_transcript_id": shared_transcript_id  # Include for client reference
+            "created_at": preprocessed_doc.get("created_at")
         }
         
         return func.HttpResponse(
@@ -96,7 +89,7 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         )
         
     except Exception as e:
-        logger.error(f"Failed to retrieve transcript: {e}")
+        logger.error(f"[RECALL] Failed to retrieve transcript: {e}")
         return func.HttpResponse(
             json.dumps({"error": str(e)}),
             status_code=500,

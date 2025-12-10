@@ -45,7 +45,7 @@ async def main(msg: func.ServiceBusMessage):
         client_id = message_data.get("client_id")
         preprocessed_id = message_data.get("preprocessed_id")
         
-        logger.info(f"[AI-EXTRACTION] Processing AI extraction for meeting {meeting_id}, user {user_id}")
+        logger.info(f"[AI-EXTRACTION] Processing AI extraction for meeting {meeting_id}, bot_id {bot_id}")
         
         # Get preprocessed data from Cosmos
         preprocessed_container = get_cosmos_container("recall-preprocessed")
@@ -102,6 +102,25 @@ async def main(msg: func.ServiceBusMessage):
         logger.info(f"[AI-EXTRACTION] Storing extraction results to recall-extractions container")
         extractions_container.upsert_item(extraction_doc)
         
+        # Update ALL meeting records with this bot_id to mark extraction as complete
+        meetings_container = get_cosmos_container("recall-meetings")
+        query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
+        
+        meetings = list(meetings_container.query_items(
+            query=query,
+            enable_cross_partition_query=True
+        ))
+        
+        logger.info(f"[AI-EXTRACTION] Found {len(meetings)} meeting(s) with bot_id {bot_id}")
+        
+        updated_at = datetime.utcnow().isoformat()
+        for meeting in meetings:
+            meeting["status"] = "completed"
+            meeting["extraction_status"] = "completed"
+            meeting["updated_at"] = updated_at
+            meetings_container.upsert_item(meeting)
+            logger.info(f"[AI-EXTRACTION] Updated meeting {meeting['meeting_id']} status to completed")
+        
         log_structured(
             correlation_id=meeting_id,
             event_type="ai_extraction_completed",
@@ -109,13 +128,14 @@ async def main(msg: func.ServiceBusMessage):
                 "meeting_id": meeting_id,
                 "bot_id": bot_id,
                 "user_id": user_id,
+                "meeting_count": len(meetings),
                 "template_name": "Agent Builder Workflow",
                 "agent_code": extraction_results.get("agent_code"),
                 "participant_count": extraction_results.get("participant_count")
             }
         )
         
-        logger.info(f"[AI-EXTRACTION] AI extraction completed successfully for meeting {meeting_id}")
+        logger.info(f"[AI-EXTRACTION] AI extraction completed successfully for bot {bot_id}: {len(meetings)} meeting(s) updated")
         
     except Exception as e:
         logger.error(f"[AI-EXTRACTION] AI extraction processing failed: {e}", exc_info=True)
