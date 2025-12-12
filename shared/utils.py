@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 _key_vault_client: Optional[SecretClient] = None
 _cosmos_client: Optional[CosmosClient] = None
 _recall_api_key: Optional[str] = None
+_openai_api_key: Optional[str] = None
 
 
 def get_key_vault_client() -> SecretClient:
@@ -49,6 +50,22 @@ def get_recall_api_key() -> str:
     if _recall_api_key is None:
         _recall_api_key = get_secret("RECALL-API-KEY")
     return _recall_api_key
+
+
+def get_openai_api_key() -> str:
+    """Get OpenAI API key from environment or Key Vault and set as environment variable"""
+    global _openai_api_key
+    if _openai_api_key is None:
+        # First check if already in environment (for local dev)
+        _openai_api_key = os.environ.get("OPENAI_API_KEY")
+        if _openai_api_key:
+            logger.info("OpenAI API key loaded from environment variable")
+        else:
+            # Retrieve from Key Vault
+            _openai_api_key = get_secret("OPENAI-API-KEY")
+            os.environ["OPENAI_API_KEY"] = _openai_api_key
+            logger.info("OpenAI API key retrieved from Key Vault and set in environment")
+    return _openai_api_key
 
 
 def get_cosmos_client() -> CosmosClient:

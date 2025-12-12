@@ -40,6 +40,7 @@ import logging
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 from shared.utils import get_cosmos_container, log_structured
+from shared.application_logging_sync import log_info_sync, log_warning_sync, log_error_sync
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,17 @@ async def main(msg: func.ServiceBusMessage):
         
         logger.info(f"Preprocessed transcript stored for meeting {meeting_id}")
         
+        # Log preprocessing success to Cosmos
+        log_info_sync(
+            user_id=user_id,
+            client_id=client_id,
+            message=f"[RECALL] Transcript preprocessing completed",
+            correlation_id=bot_id,
+            meeting_id=meeting_id,
+            semantic_speakers=len(semantic_input.get("participants", [])),
+            semantic_turns=len(semantic_input.get("transcript", []))
+        )
+        
         log_structured(
             correlation_id=meeting_id,
             event_type="transcript_preprocessed",
@@ -131,15 +143,49 @@ async def main(msg: func.ServiceBusMessage):
                     message = ServiceBusMessage(json.dumps(extraction_message_body))
                     await sender.send_messages(message)
                     logger.info(f"AI extraction queued for meeting {meeting_id}")
+                    
+                    # Log extraction queue success to Cosmos
+                    log_info_sync(
+                        user_id=user_id,
+                        client_id=client_id,
+                        message=f"[RECALL] AI extraction queued successfully",
+                        correlation_id=bot_id,
+                        meeting_id=meeting_id
+                    )
             
         except Exception as e:
             logger.error(f"Failed to queue AI extraction: {e}")
+            
+            # Log error to Cosmos
+            log_error_sync(
+                user_id=user_id,
+                client_id=client_id,
+                message=f"[RECALL] Failed to queue AI extraction",
+                correlation_id=bot_id,
+                error=e,
+                meeting_id=meeting_id
+            )
+            
             raise  # Retry preprocessing if we can't queue extraction
         
         logger.info(f"Preprocessing completed successfully for meeting {meeting_id}")
         
     except Exception as e:
         logger.error(f"Preprocessing failed: {e}", exc_info=True)
+        
+        # Log critical error to Cosmos if we have context
+        try:
+            log_error_sync(
+                user_id=message_data.get("user_id", "unknown"),
+                client_id=message_data.get("client_id", "default"),
+                message=f"[RECALL] Preprocessing failed with exception",
+                correlation_id=message_data.get("bot_id", "unknown"),
+                error=e,
+                meeting_id=message_data.get("meeting_id", "unknown")
+            )
+        except:
+            pass  # Don't fail if logging fails
+        
         raise  # Will retry via Service Bus dead letter queue after max retries
 
 

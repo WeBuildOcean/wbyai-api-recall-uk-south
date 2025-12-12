@@ -2,10 +2,10 @@
   "version": "2.0",
   "logging": {
     "logLevel": {
-      "Function": "Warning",
-      "Host.Results": "Warning",
-      "Host.Aggregator": "Warning",
-      "default": "Warning"
+      "Function": "Information",
+      "Host.Results": "Information",
+      "Host.Aggregator": "Information",
+      "default": "Information"
     },
     "applicationInsights": {
       "samplingSettings": {

@@ -72,4 +72,4 @@ jobs:
           app-name: 'sandbox-recall-uksouth'
           slot-name: 'Production'
           package: ${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}
-          publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_0D68903FB11446408E617BF101819135 }}
+          publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_04449DD16A0A4C3FB5AE5334F9849817 }}
