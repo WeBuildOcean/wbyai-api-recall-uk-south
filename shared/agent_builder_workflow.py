@@ -151,7 +151,7 @@ Your job is to:
 7. Output ONLY valid JSON matching the response schema.
 
 """,
-  model="gpt-5.1",
+  model="gpt-5-mini",
   output_type=EmailSummaryWriterSchema,
   model_settings=ModelSettings(
     store=True,
@@ -202,7 +202,7 @@ Prefer formulations like:
 - No actions, no decisions, no risks — those belong to other agents.
 - Output ONLY the fields defined in the response schema.
 - Output MUST be valid JSON.""",
-  model="gpt-5.1",
+  model="gpt-5-mini",
   output_type=MeetingSummariesAgentSchema,
   model_settings=ModelSettings(
     store=True,
@@ -258,7 +258,7 @@ Rules:
 Output ONLY the fields in the response schema.
 
 Valid JSON only.""",
-  model="gpt-5.1",
+  model="gpt-5-mini",
   output_type=ActionItemsAgentSchema,
   model_settings=ModelSettings(
     store=True,
@@ -296,7 +296,7 @@ Rules:
 
 Return valid JSON only.
 """,
-  model="gpt-5.1",
+  model="gpt-5-mini",
   output_type=DecisionsAgentSchema,
   model_settings=ModelSettings(
     store=True,
@@ -342,7 +342,7 @@ Each risk must include:
 
 Return valid JSON only.
 """,
-  model="gpt-5.1",
+  model="gpt-5-mini",
   output_type=RisksAndBlockersAgentSchema,
   model_settings=ModelSettings(
     store=True,
@@ -392,7 +392,7 @@ Use actual textual cues & dialogue behaviour.
 Output MUST match the schema.
 Return only valid JSON.
 """,
-  model="gpt-5.1",
+  model="gpt-5-mini",
   output_type=SentimentAndDynamicsAgentSchema,
   model_settings=ModelSettings(
     store=True,
@@ -442,7 +442,7 @@ Estimate time_spent coarsely; approximate values are acceptable.
 
 Return only valid JSON.
 """,
-  model="gpt-5.1",
+  model="gpt-5-mini",
   output_type=MeetingMetadataAndTopicsAgentSchema,
   model_settings=ModelSettings(
     store=True,
@@ -470,7 +470,7 @@ Generate follow_up_recommendations[] based on:
 
 Return JSON exactly matching the schema.
 """,
-  model="gpt-5.1",
+  model="gpt-5-mini",
   output_type=FollowUpRecommendationsAgentSchema,
   model_settings=ModelSettings(
     store=True,
@@ -606,7 +606,7 @@ async def run_workflow(workflow_input: WorkflowInput):
             state["user_id"], 
             state["client_id"], 
             state["meeting_id"],
-            "gpt-5.1-2025-11-13",
+            "gpt-5-mini-2025-08-07",
             "meeting_summaries_agent",
             usage
         )
@@ -628,7 +628,7 @@ async def run_workflow(workflow_input: WorkflowInput):
             state["user_id"], 
             state["client_id"], 
             state["meeting_id"],
-            "gpt-5.1-2025-11-13",
+            "gpt-5-mini-2025-08-07",
             "action_items_agent",
             usage
         )
@@ -650,7 +650,7 @@ async def run_workflow(workflow_input: WorkflowInput):
             state["user_id"], 
             state["client_id"], 
             state["meeting_id"],
-            "gpt-5.1-2025-11-13",
+            "gpt-5-mini-2025-08-07",
             "decisions_agent",
             usage
         )
@@ -672,7 +672,7 @@ async def run_workflow(workflow_input: WorkflowInput):
             state["user_id"], 
             state["client_id"], 
             state["meeting_id"],
-            "gpt-5.1-2025-11-13",
+            "gpt-5-mini-2025-08-07",
             "risks_and_blockers_agent",
             usage
         )
@@ -694,7 +694,7 @@ async def run_workflow(workflow_input: WorkflowInput):
             state["user_id"], 
             state["client_id"], 
             state["meeting_id"],
-            "gpt-5.1-2025-11-13",
+            "gpt-5-mini-2025-08-07",
             "sentiment_and_dynamics_agent",
             usage
         )
@@ -716,7 +716,7 @@ async def run_workflow(workflow_input: WorkflowInput):
             state["user_id"], 
             state["client_id"], 
             state["meeting_id"],
-            "gpt-5.1-2025-11-13",
+            "gpt-5-mini-2025-08-07",
             "meeting_metadata_and_topics_agent",
             usage
         )
@@ -760,7 +760,7 @@ async def run_workflow(workflow_input: WorkflowInput):
             state["user_id"], 
             state["client_id"], 
             state["meeting_id"],
-            "gpt-5.1-2025-11-13",
+            "gpt-5-mini-2025-08-07",
             "follow_up_recommendations_agent",
             usage
         )

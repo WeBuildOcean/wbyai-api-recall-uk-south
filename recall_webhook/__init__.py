@@ -29,6 +29,7 @@ from shared.utils import (
 )
 from shared.ai_extraction import AIExtractionService
 from shared.models import TranscriptRecord
+from shared.application_logging_sync import log_info_sync, log_warning_sync, log_error_sync
 
 logger = logging.getLogger(__name__)
 
@@ -251,6 +252,17 @@ async def handle_bot_done(event_data: dict):
             meeting["error_message"] = str(e)
             meeting["updated_at"] = datetime.utcnow().isoformat()
             meetings_container.upsert_item(meeting)
+            
+            # Log error to Cosmos
+            log_error_sync(
+                user_id=meeting.get("user_id", "unknown"),
+                client_id=meeting.get("client_id", "default"),
+                message=f"[RECALL] Failed to fetch transcript for bot {bot_id}",
+                correlation_id=bot_id,
+                error=e,
+                meeting_id=meeting["meeting_id"],
+                transcript_id=transcript_id
+            )
         return
     
     # Check user settings for anonymization
@@ -293,6 +305,18 @@ async def handle_bot_done(event_data: dict):
     transcripts_container.upsert_item(transcript_doc)
     
     logger.info(f"Shared transcript stored with ID: {shared_transcript_id}")
+    
+    # Log transcript storage to Cosmos
+    log_info_sync(
+        user_id=user_id,
+        client_id=client_id,
+        message=f"[RECALL] Transcript stored successfully for bot {bot_id}",
+        correlation_id=bot_id,
+        meeting_id=meeting_id,
+        shared_transcript_id=shared_transcript_id,
+        word_count=transcript_record.word_count,
+        participant_count=len(meetings)
+    )
     
     # Write analytics to recall-agent-actions container (ONCE per bot)
     try:
@@ -357,11 +381,31 @@ async def handle_bot_done(event_data: dict):
                 message = ServiceBusMessage(json.dumps(message_body))
                 await sender.send_messages(message)
                 logger.info(f"Preprocessing queued for bot {bot_id} with {len(meetings)} meeting(s)")
+                
+                # Log preprocessing queue to Cosmos
+                log_info_sync(
+                    user_id=user_id,
+                    client_id=client_id,
+                    message=f"[RECALL] Preprocessing queued for bot {bot_id}",
+                    correlation_id=bot_id,
+                    meeting_id=meeting_id,
+                    meeting_count=len(meetings)
+                )
         
     except Exception as e:
         logger.error(f"Failed to queue preprocessing: {e}")
         # Don't fail the webhook - transcript is already stored
         # Preprocessing can be triggered manually later
+        
+        # Log error to Cosmos
+        log_error_sync(
+            user_id=user_id,
+            client_id=client_id,
+            message=f"[RECALL] Failed to queue preprocessing for bot {bot_id}",
+            correlation_id=bot_id,
+            error=e,
+            meeting_id=meeting_id
+        )
     
     # Update ALL meeting records with completion status
     actual_end = datetime.utcnow().isoformat()
@@ -421,6 +465,16 @@ async def handle_bot_fatal(event_data: dict):
             meeting["updated_at"] = datetime.utcnow().isoformat()
             meetings_container.upsert_item(meeting)
             logger.info(f"Meeting {meeting['meeting_id']} marked as failed due to bot fatal error")
+            
+            # Log error to Cosmos
+            log_error_sync(
+                user_id=meeting.get("user_id", "unknown"),
+                client_id=meeting.get("client_id", "default"),
+                message=f"[RECALL] Bot fatal error: {sub_code}",
+                correlation_id=bot_id,
+                meeting_id=meeting["meeting_id"],
+                sub_code=sub_code
+            )
         
         log_structured(
             correlation_id=bot_id,
@@ -465,6 +519,16 @@ async def handle_recording_permission_denied(event_data: dict):
             meeting["error_code"] = sub_code
             meeting["updated_at"] = datetime.utcnow().isoformat()
             meetings_container.upsert_item(meeting)
+            
+            # Log warning to Cosmos
+            log_warning_sync(
+                user_id=meeting.get("user_id", "unknown"),
+                client_id=meeting.get("client_id", "default"),
+                message=f"[RECALL] Recording permission denied: {sub_code}",
+                correlation_id=bot_id,
+                meeting_id=meeting["meeting_id"],
+                sub_code=sub_code
+            )
         
         log_structured(
             correlation_id=bot_id,
@@ -511,6 +575,16 @@ async def handle_bot_in_call_recording(event_data: dict):
                 meeting["meeting_title"] = meeting_title
             
             meetings_container.upsert_item(meeting)
+            
+            # Log recording start to Cosmos
+            log_info_sync(
+                user_id=meeting.get("user_id", "unknown"),
+                client_id=meeting.get("client_id", "default"),
+                message=f"[RECALL] Bot recording started for meeting",
+                correlation_id=bot_id,
+                meeting_id=meeting["meeting_id"],
+                meeting_title=meeting_title if meeting_title else "Unknown"
+            )
 
 
 async def handle_bot_in_waiting_room(event_data: dict):
@@ -575,6 +649,16 @@ async def handle_transcript_failed(event_data: dict):
             meeting["error_message"] = "Transcript generation failed"
             meeting["updated_at"] = updated_at
             meetings_container.upsert_item(meeting)
+            
+            # Log error to Cosmos
+            log_error_sync(
+                user_id=meeting.get("user_id", "unknown"),
+                client_id=meeting.get("client_id", "default"),
+                message=f"[RECALL] Transcript generation failed",
+                correlation_id=bot_id,
+                meeting_id=meeting["meeting_id"],
+                transcript_id=transcript_id
+            )
 
 
 async def handle_calendar_sync_events(event_data: dict):
@@ -983,6 +1067,17 @@ async def schedule_urgent_meetings(user_id: str, calendar_id: str) -> None:
             
             logger.info(f"URGENT: Bot scheduled for meeting {meeting_id} (starts {scheduled_start}), bot_id: {bot_id}")
             
+            # Log urgent bot scheduling to Cosmos
+            log_info_sync(
+                user_id=user_id,
+                client_id=client_id,
+                message=f"[RECALL] Urgent bot scheduled for meeting starting at {scheduled_start}",
+                correlation_id=bot_id,
+                meeting_id=meeting_id,
+                calendar_event_id=calendar_event_id,
+                scheduled_start=scheduled_start
+            )
+            
             log_structured(
                 correlation_id=meeting_id,
                 event_type="urgent_bot_scheduled",
@@ -1007,5 +1102,16 @@ async def schedule_urgent_meetings(user_id: str, calendar_id: str) -> None:
             meeting["error_message"] = str(e)
             meeting["updated_at"] = datetime.utcnow().isoformat()
             meetings_container.upsert_item(meeting)
+            
+            # Log error to Cosmos
+            log_error_sync(
+                user_id=user_id,
+                client_id=client_id,
+                message=f"[RECALL] Failed to schedule urgent bot for meeting",
+                correlation_id=meeting.get("meeting_id"),
+                error=e,
+                meeting_id=meeting.get("meeting_id"),
+                calendar_event_id=meeting.get("calendar_event_id")
+            )
     
     logger.info(f"Urgent bot scheduling completed: {scheduled_count} scheduled, {error_count} errors")

@@ -20,6 +20,7 @@ import logging
 from datetime import datetime
 from shared.utils import get_cosmos_container, log_structured, get_openai_api_key
 from shared.ai_extraction import AIExtractionService
+from shared.application_logging_sync import log_info_sync, log_error_sync
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,17 @@ async def main(msg: func.ServiceBusMessage):
         
         logger.info(f"[AI-EXTRACTION] Agent Builder workflow completed for meeting {meeting_id}")
         
+        # Log extraction start to Cosmos
+        log_info_sync(
+            user_id=user_id,
+            client_id=client_id,
+            message=f"[RECALL] AI extraction completed successfully",
+            correlation_id=bot_id,
+            meeting_id=meeting_id,
+            agent_code=extraction_results.get("agent_code"),
+            participant_count=extraction_results.get("participant_count")
+        )
+        
         # Store AI extraction in recall-extractions container
         extractions_container = get_cosmos_container("recall-extractions")
         extraction_doc = {
@@ -139,4 +151,18 @@ async def main(msg: func.ServiceBusMessage):
         
     except Exception as e:
         logger.error(f"[AI-EXTRACTION] AI extraction processing failed: {e}", exc_info=True)
+        
+        # Log error to Cosmos if we have context
+        try:
+            log_error_sync(
+                user_id=message_data.get("user_id", "unknown"),
+                client_id=message_data.get("client_id", "default"),
+                message=f"[RECALL] AI extraction failed with exception",
+                correlation_id=message_data.get("bot_id", "unknown"),
+                error=e,
+                meeting_id=message_data.get("meeting_id", "unknown")
+            )
+        except:
+            pass  # Don't fail if logging fails
+        
         raise  # Will retry via Service Bus dead letter queue after max retries
