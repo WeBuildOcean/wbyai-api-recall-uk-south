@@ -219,3 +219,40 @@ async def store_log_entry(correlation_id: str, event_type: str, data: Dict[str, 
         container.upsert_item(log_doc)
     except Exception as e:
         logger.error(f"Failed to store log entry: {e}")
+
+
+async def check_user_credits(user_id: str) -> tuple[bool, float, str]:
+    """
+    Check if user has available credits to proceed with operation.
+    
+    Args:
+        user_id: User identifier (Azure B2C GUID)
+    
+    Returns:
+        Tuple of (has_credits: bool, balance_usd: float, message: str)
+    """
+    try:
+        # Get cosmos client for shared database
+        client = get_cosmos_client()
+        database = client.get_database_client("shared")
+        tokens_container = database.get_container_client("tokens")
+        
+        # Try to read user's balance
+        try:
+            user_tokens = tokens_container.read_item(item=user_id, partition_key=user_id)
+            balance_usd = float(user_tokens.get("balance_usd", 0))
+            
+            if balance_usd <= 0:
+                return False, balance_usd, f"Insufficient credits. Current balance: ${balance_usd:.2f} USD"
+            
+            return True, balance_usd, f"Credits available: ${balance_usd:.2f} USD"
+            
+        except Exception as e:
+            # User doesn't have a token balance record
+            logger.warning(f"No balance record found for user {user_id}: {e}")
+            return False, 0.0, "No credits available. Please add credits to your account."
+            
+    except Exception as e:
+        logger.error(f"Failed to check user credits: {e}")
+        # Fail safe - deny access if we can't check
+        return False, 0.0, f"Unable to verify credits: {str(e)}"

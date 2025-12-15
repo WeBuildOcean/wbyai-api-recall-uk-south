@@ -16,7 +16,7 @@ import azure.functions as func
 import json
 import logging
 from datetime import datetime
-from shared.utils import recall_api_request, get_cosmos_container, log_structured
+from shared.utils import recall_api_request, get_cosmos_container, log_structured, check_user_credits
 from shared.models import MeetingRecord, BotConfig
 
 logger = logging.getLogger(__name__)
@@ -35,17 +35,36 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         )
     
     user_email = req_body.get("user_email")
+    user_id = req_body.get("user_id")  # Azure B2C GUID
+    client_id = req_body.get("client_id", "WebuildYourAI")
     meeting_url = req_body.get("meeting_url")
     meeting_platform = req_body.get("meeting_platform", "unknown")
     join_at = req_body.get("join_at")  # Optional ISO datetime
     bot_config_override = req_body.get("bot_config", {})
     
-    if not user_email or not meeting_url:
+    if not user_email or not meeting_url or not user_id:
         return func.HttpResponse(
-            json.dumps({"error": "user_email and meeting_url are required"}),
+            json.dumps({"error": "user_email, user_id, and meeting_url are required"}),
             status_code=400,
             mimetype="application/json"
         )
+    
+    # Check user credits before proceeding
+    has_credits, balance_usd, credit_message = await check_user_credits(user_id)
+    
+    if not has_credits:
+        logger.warning(f"[RECALL] Credit check failed for user {user_id}: {credit_message}")
+        return func.HttpResponse(
+            json.dumps({
+                "error": "Insufficient credits",
+                "message": credit_message,
+                "balance_usd": balance_usd
+            }),
+            status_code=402,  # Payment Required
+            mimetype="application/json"
+        )
+    
+    logger.info(f"[RECALL] Credit check passed for user {user_id}: ${balance_usd:.2f} USD available")
     
     try:
         # Build bot configuration
