@@ -10,6 +10,7 @@ from azure.identity import DefaultAzureCredential
 from azure.keyvault.secrets import SecretClient
 from azure.cosmos import CosmosClient
 import httpx
+from datetime import datetime
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -206,7 +207,6 @@ async def store_log_entry(correlation_id: str, event_type: str, data: Dict[str, 
     """
     try:
         container = get_cosmos_container("recall-logs")
-        from datetime import datetime
         
         log_doc = {
             "id": f"{correlation_id}_{event_type}_{datetime.utcnow().isoformat()}",
@@ -219,3 +219,54 @@ async def store_log_entry(correlation_id: str, event_type: str, data: Dict[str, 
         container.upsert_item(log_doc)
     except Exception as e:
         logger.error(f"Failed to store log entry: {e}")
+
+
+async def check_user_credits(user_id: str) -> tuple[bool, float, str]:
+    """
+    Check if user has available credits to proceed with operation.
+    Sets insufficient_credits_flag=true when balance <= 0.
+    
+    Args:
+        user_id: User identifier (Azure B2C GUID)
+    
+    Returns:
+        Tuple of (has_credits: bool, balance_usd: float, message: str)
+    """
+    try:
+        # Get cosmos client for shared database
+        client = get_cosmos_client()
+        database = client.get_database_client("shared")
+        tokens_container = database.get_container_client("tokens")
+        
+        # Try to read user's balance
+        try:
+            user_tokens = tokens_container.read_item(item=user_id, partition_key=user_id)
+            balance_usd = float(user_tokens.get("balance_usd", 0))
+            
+            if balance_usd <= 0:
+                # Set flag for frontend notification
+                user_tokens["insufficient_credits_flag"] = True
+                user_tokens["insufficient_credits_at"] = datetime.utcnow().isoformat()
+                tokens_container.upsert_item(user_tokens)
+                
+                logger.warning(f"[CREDITS] Insufficient credits flag set for user {user_id}: ${balance_usd:.2f}")
+                return False, balance_usd, f"Insufficient credits. Current balance: ${balance_usd:.2f} USD"
+            
+            # Clear flag if balance is positive and flag was previously set
+            if user_tokens.get("insufficient_credits_flag"):
+                user_tokens["insufficient_credits_flag"] = False
+                user_tokens["insufficient_credits_at"] = None
+                tokens_container.upsert_item(user_tokens)
+                logger.info(f"[CREDITS] Insufficient credits flag cleared for user {user_id}")
+            
+            return True, balance_usd, f"Credits available: ${balance_usd:.2f} USD"
+            
+        except Exception as e:
+            # User doesn't have a token balance record
+            logger.warning(f"No balance record found for user {user_id}: {e}")
+            return False, 0.0, "No credits available. Please add credits to your account."
+            
+    except Exception as e:
+        logger.error(f"Failed to check user credits: {e}")
+        # Fail safe - deny access if we can't check
+        return False, 0.0, f"Unable to verify credits: {str(e)}"
