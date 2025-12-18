@@ -3,7 +3,9 @@ HTTP Trigger: Get AI Extraction
 
 GET /api/recall/extraction/{meeting_id}
 Returns the AI extraction document from recall-extractions container
-Uses bot_id for shared extraction lookup
+
+Each user now has their own extraction document keyed by their meeting_id,
+allowing proper client_id filtering for SPA access in joint meeting scenarios.
 """
 
 import azure.functions as func
@@ -27,49 +29,62 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         )
     
     try:
-        # Get the meeting record to retrieve bot_id
-        meetings_container = get_cosmos_container("recall-meetings")
+        # Get extraction document directly by meeting_id
+        # Each user has their own extraction document: extraction_{meeting_id}
+        extractions_container = get_cosmos_container("recall-extractions")
+        extraction_id = f"extraction_{meeting_id}"
         
         try:
-            meeting = meetings_container.read_item(item=meeting_id, partition_key=meeting_id)
+            extraction_doc = extractions_container.read_item(
+                item=extraction_id,
+                partition_key=meeting_id
+            )
+            logger.info(f"[RECALL] Retrieved extraction for meeting_id: {meeting_id}")
         except Exception as e:
-            logger.error(f"[RECALL] Meeting not found: {meeting_id}")
-            return func.HttpResponse(
-                json.dumps({"error": "Meeting not found"}),
-                status_code=404,
-                mimetype="application/json"
-            )
-        
-        bot_id = meeting.get("bot_id")
-        
-        if not bot_id:
-            logger.error(f"[RECALL] Meeting {meeting_id} has no bot_id")
-            return func.HttpResponse(
-                json.dumps({"error": "Meeting has no associated bot"}),
-                status_code=400,
-                mimetype="application/json"
-            )
-        
-        # Query extractions container by bot_id
-        extractions_container = get_cosmos_container("recall-extractions")
-        
-        query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
-        
-        results = list(extractions_container.query_items(
-            query=query,
-            enable_cross_partition_query=True
-        ))
-        
-        if not results:
-            logger.error(f"[RECALL] Extraction not found for bot_id: {bot_id}")
-            return func.HttpResponse(
-                json.dumps({"error": "Extraction not found"}),
-                status_code=404,
-                mimetype="application/json"
-            )
-        
-        extraction_doc = results[0]
-        logger.info(f"[RECALL] Retrieved extraction for bot_id: {bot_id}")
+            # Fallback: Try querying by bot_id for backward compatibility
+            logger.warning(f"[RECALL] Direct lookup failed for {extraction_id}, trying bot_id query")
+            
+            # Get the meeting record to retrieve bot_id
+            meetings_container = get_cosmos_container("recall-meetings")
+            
+            try:
+                meeting = meetings_container.read_item(item=meeting_id, partition_key=meeting_id)
+            except Exception as e:
+                logger.error(f"[RECALL] Meeting not found: {meeting_id}")
+                return func.HttpResponse(
+                    json.dumps({"error": "Meeting not found"}),
+                    status_code=404,
+                    mimetype="application/json"
+                )
+            
+            bot_id = meeting.get("bot_id")
+            
+            if not bot_id:
+                logger.error(f"[RECALL] Meeting {meeting_id} has no bot_id")
+                return func.HttpResponse(
+                    json.dumps({"error": "Meeting has no associated bot"}),
+                    status_code=400,
+                    mimetype="application/json"
+                )
+            
+            # Query extractions container by bot_id (legacy support)
+            query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
+            
+            results = list(extractions_container.query_items(
+                query=query,
+                enable_cross_partition_query=True
+            ))
+            
+            if not results:
+                logger.error(f"[RECALL] Extraction not found for bot_id: {bot_id}")
+                return func.HttpResponse(
+                    json.dumps({"error": "Extraction not found"}),
+                    status_code=404,
+                    mimetype="application/json"
+                )
+            
+            extraction_doc = results[0]
+            logger.info(f"[RECALL] Retrieved extraction via bot_id fallback: {bot_id}")
         
         # Build response payload
         response_payload = {

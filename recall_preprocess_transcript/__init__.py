@@ -24,13 +24,19 @@ Name Unification:
 - Prevents LLM from treating name variants as separate participants during AI extraction
 - Eliminates issues like "Ocean (incl. Ocean Cawley)" in downstream processing
 
+Multi-User Joint Meeting Support:
+- Creates separate recall-preprocessed documents for EACH user in joint meetings
+- Allows each user to access data via their own client_id in the SPA
+- Single preprocessing pass, multiple document outputs
+
 Message format:
 {
     "meeting_id": "abc-123",
     "bot_id": "xyz-456", 
     "user_id": "paul@webuildyourai.com",
     "client_id": "WebuildYourAI",
-    "transcript_id": "transcript_abc-123"
+    "transcript_id": "transcript_abc-123",
+    "all_meeting_ids": ["meeting_abc", "meeting_def"]
 }
 """
 
@@ -46,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 
 async def main(msg: func.ServiceBusMessage):
-    logger.info('recall_preprocess_transcript triggered')
+    logger.info('[PREPROCESS] recall_preprocess_transcript triggered')
     
     try:
         # Parse message
@@ -58,8 +64,9 @@ async def main(msg: func.ServiceBusMessage):
         user_id = message_data.get("user_id")
         client_id = message_data.get("client_id")
         transcript_id = message_data.get("transcript_id")
+        all_meeting_ids = message_data.get("all_meeting_ids", [meeting_id])
         
-        logger.info(f"Preprocessing transcript for meeting {meeting_id}, user {user_id}")
+        logger.info(f"[PREPROCESS] Processing transcript for bot {bot_id}, {len(all_meeting_ids)} meeting(s)")
         
         # Get raw transcript from Cosmos
         transcripts_container = get_cosmos_container("recall-transcripts")
@@ -69,57 +76,82 @@ async def main(msg: func.ServiceBusMessage):
                 partition_key=meeting_id
             )
         except Exception as e:
-            logger.error(f"Transcript not found: {transcript_id} - {e}")
+            logger.error(f"[PREPROCESS] Transcript not found: {transcript_id} - {e}")
             raise  # Will retry via Service Bus
         
         transcript_data = transcript_doc.get("transcript_data", [])
         
         if not transcript_data:
-            logger.error(f"Transcript data is empty for {meeting_id}")
+            logger.error(f"[PREPROCESS] Transcript data is empty for {meeting_id}")
             return  # Complete message, nothing to process
         
-        # Extract consolidated semantic schema (includes timestamp_end and email)
+        # Extract consolidated semantic schema ONCE (shared across all users)
         semantic_input = extract_semantic_schema(meeting_id, transcript_data)
         
-        # Store preprocessed document in recall-preprocessed container
+        logger.info(f"[PREPROCESS] Semantic schema extracted: {len(semantic_input.get('participants', []))} participants, {len(semantic_input.get('transcript', []))} turns")
+        
+        # Get ALL meeting records for this bot to get each user's details
+        meetings_container = get_cosmos_container("recall-meetings")
+        query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
+        all_meetings = list(meetings_container.query_items(query, enable_cross_partition_query=True))
+        
+        if not all_meetings:
+            logger.warning(f"[PREPROCESS] No meeting records found for bot {bot_id}, using message data")
+            all_meetings = [{
+                "meeting_id": meeting_id,
+                "user_id": user_id,
+                "client_id": client_id
+            }]
+        
+        logger.info(f"[PREPROCESS] Found {len(all_meetings)} meeting record(s) for bot {bot_id}")
+        
+        # Store preprocessed document for EACH user (so each can access via their client_id)
         preprocessed_container = get_cosmos_container("recall-preprocessed")
-        preprocessed_doc = {
-            "id": f"extraction_{meeting_id}",
-            "meeting_id": meeting_id,
-            "bot_id": bot_id,
-            "user_id": user_id,
-            "client_id": client_id,
-            "semantic_input": semantic_input,
-            "created_at": datetime.utcnow().isoformat()
-        }
-        preprocessed_container.upsert_item(preprocessed_doc)
         
-        logger.info(f"Preprocessed transcript stored for meeting {meeting_id}")
-        
-        # Log preprocessing success to Cosmos
-        log_info_sync(
-            user_id=user_id,
-            client_id=client_id,
-            message=f"[RECALL] Transcript preprocessing completed",
-            correlation_id=bot_id,
-            meeting_id=meeting_id,
-            semantic_speakers=len(semantic_input.get("participants", [])),
-            semantic_turns=len(semantic_input.get("transcript", []))
-        )
+        for meeting in all_meetings:
+            user_meeting_id = meeting.get("meeting_id")
+            user_user_id = meeting.get("user_id")
+            user_client_id = meeting.get("client_id", "default")
+            
+            # Create user-specific preprocessed document
+            # ID format: extraction_{user's meeting_id} so each user has their own document
+            preprocessed_doc = {
+                "id": f"extraction_{user_meeting_id}",
+                "meeting_id": user_meeting_id,
+                "bot_id": bot_id,
+                "user_id": user_user_id,
+                "client_id": user_client_id,
+                "semantic_input": semantic_input,  # Same semantic data for all
+                "created_at": datetime.utcnow().isoformat()
+            }
+            preprocessed_container.upsert_item(preprocessed_doc)
+            
+            logger.info(f"[PREPROCESS] Stored preprocessed doc for user {user_user_id}, meeting {user_meeting_id}")
+            
+            # Log preprocessing success for each user
+            log_info_sync(
+                user_id=user_user_id,
+                client_id=user_client_id,
+                message=f"[RECALL] Transcript preprocessing completed",
+                correlation_id=bot_id,
+                meeting_id=user_meeting_id,
+                semantic_speakers=len(semantic_input.get("participants", [])),
+                semantic_turns=len(semantic_input.get("transcript", []))
+            )
         
         log_structured(
-            correlation_id=meeting_id,
+            correlation_id=bot_id,
             event_type="transcript_preprocessed",
             data={
-                "meeting_id": meeting_id,
                 "bot_id": bot_id,
-                "user_id": user_id,
+                "meeting_count": len(all_meetings),
                 "semantic_speakers": len(semantic_input.get("participants", [])),
                 "semantic_turns": len(semantic_input.get("transcript", []))
             }
         )
         
-        # Queue to recall-extraction for AI processing
+        # Queue SINGLE message to recall-extraction for AI processing
+        # Include all meeting details so extraction can create per-user documents
         try:
             from azure.servicebus.aio import ServiceBusClient
             from azure.servicebus import ServiceBusMessage
@@ -128,13 +160,21 @@ async def main(msg: func.ServiceBusMessage):
             service_bus_conn = get_secret("SERVICE-BUS-CONN")
             queue_name = "recall-extraction"
             
-            # Create message for AI extraction
+            # Build list of all user contexts for the extraction
+            user_contexts = []
+            for meeting in all_meetings:
+                user_contexts.append({
+                    "meeting_id": meeting.get("meeting_id"),
+                    "user_id": meeting.get("user_id"),
+                    "client_id": meeting.get("client_id", "default")
+                })
+            
+            # Create message for AI extraction with all user contexts
             extraction_message_body = {
-                "meeting_id": meeting_id,
                 "bot_id": bot_id,
-                "user_id": user_id,
-                "client_id": client_id,
-                "preprocessed_id": f"extraction_{meeting_id}"
+                "primary_meeting_id": meeting_id,  # For backward compatibility
+                "primary_preprocessed_id": f"extraction_{meeting_id}",  # For reading semantic data
+                "user_contexts": user_contexts  # All users to create extraction docs for
             }
             
             async with ServiceBusClient.from_connection_string(service_bus_conn) as client:
@@ -142,19 +182,20 @@ async def main(msg: func.ServiceBusMessage):
                 async with sender:
                     message = ServiceBusMessage(json.dumps(extraction_message_body))
                     await sender.send_messages(message)
-                    logger.info(f"AI extraction queued for meeting {meeting_id}")
+                    logger.info(f"[PREPROCESS] AI extraction queued for bot {bot_id} with {len(user_contexts)} user context(s)")
                     
-                    # Log extraction queue success to Cosmos
+                    # Log extraction queue success
                     log_info_sync(
                         user_id=user_id,
                         client_id=client_id,
-                        message=f"[RECALL] AI extraction queued successfully",
+                        message=f"[RECALL] AI extraction queued for {len(user_contexts)} user(s)",
                         correlation_id=bot_id,
-                        meeting_id=meeting_id
+                        meeting_id=meeting_id,
+                        user_count=len(user_contexts)
                     )
             
         except Exception as e:
-            logger.error(f"Failed to queue AI extraction: {e}")
+            logger.error(f"[PREPROCESS] Failed to queue AI extraction: {e}")
             
             # Log error to Cosmos
             log_error_sync(
@@ -168,10 +209,10 @@ async def main(msg: func.ServiceBusMessage):
             
             raise  # Retry preprocessing if we can't queue extraction
         
-        logger.info(f"Preprocessing completed successfully for meeting {meeting_id}")
+        logger.info(f"[PREPROCESS] Completed successfully for bot {bot_id}: {len(all_meetings)} user(s)")
         
     except Exception as e:
-        logger.error(f"Preprocessing failed: {e}", exc_info=True)
+        logger.error(f"[PREPROCESS] Failed: {e}", exc_info=True)
         
         # Log critical error to Cosmos if we have context
         try:
@@ -332,4 +373,3 @@ def extract_semantic_schema(meeting_id: str, transcript_data: List[Dict[str, Any
         "transcript": transcript_turns,
         "participants": list(participants_map.values())
     }
-

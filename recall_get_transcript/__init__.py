@@ -3,7 +3,9 @@ HTTP Trigger: Get Transcript
 
 GET /api/recall/transcript/{meeting_id}
 Returns the preprocessed transcript document from recall-preprocessed container
-Uses bot_id for shared transcript lookup
+
+Each user now has their own preprocessed document keyed by their meeting_id,
+allowing proper client_id filtering for SPA access in joint meeting scenarios.
 """
 
 import azure.functions as func
@@ -27,49 +29,62 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         )
     
     try:
-        # Get the meeting record to retrieve bot_id
-        meetings_container = get_cosmos_container("recall-meetings")
+        # Get preprocessed document directly by meeting_id
+        # Each user has their own preprocessed document: extraction_{meeting_id}
+        preprocessed_container = get_cosmos_container("recall-preprocessed")
+        preprocessed_id = f"extraction_{meeting_id}"
         
         try:
-            meeting = meetings_container.read_item(item=meeting_id, partition_key=meeting_id)
+            preprocessed_doc = preprocessed_container.read_item(
+                item=preprocessed_id,
+                partition_key=meeting_id
+            )
+            logger.info(f"[RECALL] Retrieved transcript for meeting_id: {meeting_id}")
         except Exception as e:
-            logger.error(f"[RECALL] Meeting not found: {meeting_id}")
-            return func.HttpResponse(
-                json.dumps({"error": "Meeting not found"}),
-                status_code=404,
-                mimetype="application/json"
-            )
-        
-        bot_id = meeting.get("bot_id")
-        
-        if not bot_id:
-            logger.error(f"[RECALL] Meeting {meeting_id} has no bot_id")
-            return func.HttpResponse(
-                json.dumps({"error": "Meeting has no associated bot"}),
-                status_code=400,
-                mimetype="application/json"
-            )
-        
-        # Query preprocessed container by bot_id
-        preprocessed_container = get_cosmos_container("recall-preprocessed")
-        
-        query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
-        
-        results = list(preprocessed_container.query_items(
-            query=query,
-            enable_cross_partition_query=True
-        ))
-        
-        if not results:
-            logger.error(f"[RECALL] Transcript not found for bot_id: {bot_id}")
-            return func.HttpResponse(
-                json.dumps({"error": "Transcript not found"}),
-                status_code=404,
-                mimetype="application/json"
-            )
-        
-        preprocessed_doc = results[0]
-        logger.info(f"[RECALL] Retrieved transcript for bot_id: {bot_id}")
+            # Fallback: Try querying by bot_id for backward compatibility
+            logger.warning(f"[RECALL] Direct lookup failed for {preprocessed_id}, trying bot_id query")
+            
+            # Get the meeting record to retrieve bot_id
+            meetings_container = get_cosmos_container("recall-meetings")
+            
+            try:
+                meeting = meetings_container.read_item(item=meeting_id, partition_key=meeting_id)
+            except Exception as e:
+                logger.error(f"[RECALL] Meeting not found: {meeting_id}")
+                return func.HttpResponse(
+                    json.dumps({"error": "Meeting not found"}),
+                    status_code=404,
+                    mimetype="application/json"
+                )
+            
+            bot_id = meeting.get("bot_id")
+            
+            if not bot_id:
+                logger.error(f"[RECALL] Meeting {meeting_id} has no bot_id")
+                return func.HttpResponse(
+                    json.dumps({"error": "Meeting has no associated bot"}),
+                    status_code=400,
+                    mimetype="application/json"
+                )
+            
+            # Query preprocessed container by bot_id (legacy support)
+            query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
+            
+            results = list(preprocessed_container.query_items(
+                query=query,
+                enable_cross_partition_query=True
+            ))
+            
+            if not results:
+                logger.error(f"[RECALL] Transcript not found for bot_id: {bot_id}")
+                return func.HttpResponse(
+                    json.dumps({"error": "Transcript not found"}),
+                    status_code=404,
+                    mimetype="application/json"
+                )
+            
+            preprocessed_doc = results[0]
+            logger.info(f"[RECALL] Retrieved transcript via bot_id fallback: {bot_id}")
         
         # Build response payload
         response_payload = {

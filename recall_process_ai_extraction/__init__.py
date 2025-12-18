@@ -4,13 +4,21 @@ Service Bus Queue Trigger: Process AI Extraction
 Triggered by messages in recall-extraction queue
 Performs AI extraction on preprocessed transcripts (async from preprocessing)
 
+Multi-User Joint Meeting Support:
+- Processes LLM ONCE (single AI call)
+- Creates separate recall-extractions documents for EACH user
+- Sends tokenisation messages for EACH user (billing per user)
+- Allows each user to access data via their own client_id in the SPA
+
 Message format:
 {
-    "meeting_id": "abc-123",
-    "bot_id": "xyz-456", 
-    "user_id": "paul@webuildyourai.com",
-    "client_id": "WebuildYourAI",
-    "preprocessed_id": "extraction_abc-123"
+    "bot_id": "xyz-456",
+    "primary_meeting_id": "abc-123",
+    "primary_preprocessed_id": "extraction_abc-123",
+    "user_contexts": [
+        {"meeting_id": "meeting_abc", "user_id": "user1@example.com", "client_id": "ClientA"},
+        {"meeting_id": "meeting_def", "user_id": "user2@example.com", "client_id": "ClientB"}
+    ]
 }
 """
 
@@ -40,31 +48,38 @@ async def main(msg: func.ServiceBusMessage):
         message_body = msg.get_body().decode('utf-8')
         message_data = json.loads(message_body)
         
-        meeting_id = message_data.get("meeting_id")
         bot_id = message_data.get("bot_id")
-        user_id = message_data.get("user_id")
-        client_id = message_data.get("client_id")
-        preprocessed_id = message_data.get("preprocessed_id")
+        primary_meeting_id = message_data.get("primary_meeting_id") or message_data.get("meeting_id")
+        primary_preprocessed_id = message_data.get("primary_preprocessed_id") or message_data.get("preprocessed_id")
+        user_contexts = message_data.get("user_contexts", [])
         
-        logger.info(f"[AI-EXTRACTION] Processing AI extraction for meeting {meeting_id}, bot_id {bot_id}")
+        # Backward compatibility: if no user_contexts, build from old format
+        if not user_contexts:
+            user_contexts = [{
+                "meeting_id": primary_meeting_id,
+                "user_id": message_data.get("user_id"),
+                "client_id": message_data.get("client_id", "default")
+            }]
         
-        # Get preprocessed data from Cosmos
+        logger.info(f"[AI-EXTRACTION] Processing for bot {bot_id}, {len(user_contexts)} user(s)")
+        
+        # Get preprocessed data from Cosmos (use primary/first user's document)
         preprocessed_container = get_cosmos_container("recall-preprocessed")
-        logger.info(f"[AI-EXTRACTION] Fetching preprocessed data (id: {preprocessed_id})")
+        logger.info(f"[AI-EXTRACTION] Fetching preprocessed data (id: {primary_preprocessed_id})")
         
         try:
             preprocessed_doc = preprocessed_container.read_item(
-                item=preprocessed_id,
-                partition_key=meeting_id
+                item=primary_preprocessed_id,
+                partition_key=primary_meeting_id
             )
         except Exception as e:
-            logger.error(f"[AI-EXTRACTION] Preprocessed data not found: {preprocessed_id} - {e}")
+            logger.error(f"[AI-EXTRACTION] Preprocessed data not found: {primary_preprocessed_id} - {e}")
             raise  # Will retry via Service Bus
         
         semantic_input = preprocessed_doc.get("semantic_input", {})
         
         if not semantic_input or not semantic_input.get("transcript"):
-            logger.error(f"[AI-EXTRACTION] Preprocessed data is incomplete for {meeting_id}")
+            logger.error(f"[AI-EXTRACTION] Preprocessed data is incomplete for {primary_meeting_id}")
             return  # Complete message, nothing to process
         
         logger.info(f"[AI-EXTRACTION] Found preprocessed data with {len(semantic_input.get('transcript', []))} transcript entries")
@@ -72,95 +87,130 @@ async def main(msg: func.ServiceBusMessage):
         # Initialize AI service
         ai_service = AIExtractionService()
         
-        # Run the full Agent Builder workflow
-        logger.info(f"[AI-EXTRACTION] Invoking Agent Builder workflow for meeting {meeting_id}")
+        # Use first user context for the AI extraction (results are shared)
+        primary_context = user_contexts[0]
+        primary_user_id = primary_context.get("user_id")
+        primary_client_id = primary_context.get("client_id", "default")
+        
+        # Run the full Agent Builder workflow ONCE
+        logger.info(f"[AI-EXTRACTION] Invoking Agent Builder workflow for bot {bot_id}")
         extraction_results = await ai_service.extract_from_meeting(
-            user_id=user_id,
-            client_id=client_id,
-            meeting_id=meeting_id,
+            user_id=primary_user_id,
+            client_id=primary_client_id,
+            meeting_id=primary_meeting_id,
             semantic_input=semantic_input,
             participants=semantic_input.get("participants", []),
             anonymisation=False,  # TODO: Get from user settings
             emailsummarisation=False  # TODO: Get from user settings
         )
         
-        logger.info(f"[AI-EXTRACTION] Agent Builder workflow completed for meeting {meeting_id}")
+        logger.info(f"[AI-EXTRACTION] Agent Builder workflow completed for bot {bot_id}")
         
-        # Log extraction start to Cosmos
-        log_info_sync(
-            user_id=user_id,
-            client_id=client_id,
-            message=f"[RECALL] AI extraction completed successfully",
-            correlation_id=bot_id,
-            meeting_id=meeting_id,
-            agent_code=extraction_results.get("agent_code"),
-            participant_count=extraction_results.get("participant_count")
-        )
+        # Extract tokenisation messages BEFORE we pop them
+        # We'll need to send copies for each user
+        base_tokenisation_messages = extraction_results.pop("tokenisation_messages", [])
         
-        # Store AI extraction in recall-extractions container
+        # Store AI extraction for EACH user (so each can access via their client_id)
         extractions_container = get_cosmos_container("recall-extractions")
-        extraction_doc = {
-            "id": f"extraction_{meeting_id}",
-            "meeting_id": meeting_id,
-            "bot_id": bot_id,
-            "user_id": user_id,
-            "client_id": client_id,
-            "extraction_results": extraction_results,
-            "template_id": None,
-            "template_name": "Agent Builder Workflow",
-            "created_at": datetime.utcnow().isoformat()
-        }
-        
-        logger.info(f"[AI-EXTRACTION] Storing extraction results to recall-extractions container")
-        extractions_container.upsert_item(extraction_doc)
-        
-        # Update ALL meeting records with this bot_id to mark extraction as complete
         meetings_container = get_cosmos_container("recall-meetings")
-        query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
         
-        meetings = list(meetings_container.query_items(
-            query=query,
-            enable_cross_partition_query=True
-        ))
+        for user_context in user_contexts:
+            user_meeting_id = user_context.get("meeting_id")
+            user_user_id = user_context.get("user_id")
+            user_client_id = user_context.get("client_id", "default")
+            
+            # Create user-specific extraction document
+            extraction_doc = {
+                "id": f"extraction_{user_meeting_id}",
+                "meeting_id": user_meeting_id,
+                "bot_id": bot_id,
+                "user_id": user_user_id,
+                "client_id": user_client_id,
+                "extraction_results": extraction_results,  # Same results for all
+                "template_id": None,
+                "template_name": "Agent Builder Workflow",
+                "created_at": datetime.utcnow().isoformat()
+            }
+            
+            extractions_container.upsert_item(extraction_doc)
+            logger.info(f"[AI-EXTRACTION] Stored extraction for user {user_user_id}, meeting {user_meeting_id}")
+            
+            # Update this user's meeting record
+            try:
+                meeting = meetings_container.read_item(
+                    item=user_meeting_id,
+                    partition_key=user_meeting_id
+                )
+                meeting["status"] = "completed"
+                meeting["extraction_status"] = "completed"
+                meeting["updated_at"] = datetime.utcnow().isoformat()
+                meetings_container.upsert_item(meeting)
+                logger.info(f"[AI-EXTRACTION] Updated meeting {user_meeting_id} status to completed")
+            except Exception as e:
+                logger.warning(f"[AI-EXTRACTION] Could not update meeting {user_meeting_id}: {e}")
+            
+            # Log extraction success for this user
+            log_info_sync(
+                user_id=user_user_id,
+                client_id=user_client_id,
+                message=f"[RECALL] AI extraction completed successfully",
+                correlation_id=bot_id,
+                meeting_id=user_meeting_id,
+                agent_code=extraction_results.get("agent_code"),
+                participant_count=extraction_results.get("participant_count")
+            )
         
-        logger.info(f"[AI-EXTRACTION] Found {len(meetings)} meeting(s) with bot_id {bot_id}")
-        
-        updated_at = datetime.utcnow().isoformat()
-        for meeting in meetings:
-            meeting["status"] = "completed"
-            meeting["extraction_status"] = "completed"
-            meeting["updated_at"] = updated_at
-            meetings_container.upsert_item(meeting)
-            logger.info(f"[AI-EXTRACTION] Updated meeting {meeting['meeting_id']} status to completed")
+        # Send tokenisation messages for EACH user (billing per user)
+        if base_tokenisation_messages:
+            all_user_tokenisation_messages = []
+            
+            for user_context in user_contexts:
+                user_user_id = user_context.get("user_id")
+                user_client_id = user_context.get("client_id", "default")
+                user_meeting_id = user_context.get("meeting_id")
+                
+                # Create copies of tokenisation messages with this user's context
+                for base_msg in base_tokenisation_messages:
+                    user_msg = base_msg.copy()
+                    user_msg["user_id"] = user_user_id
+                    user_msg["client_id"] = user_client_id
+                    user_msg["meeting_id"] = user_meeting_id
+                    all_user_tokenisation_messages.append(user_msg)
+                
+                logger.info(f"[AI-EXTRACTION] Created {len(base_tokenisation_messages)} tokenisation message(s) for user {user_user_id}")
+            
+            # Send all tokenisation messages
+            if all_user_tokenisation_messages:
+                logger.info(f"[AI-EXTRACTION] Sending {len(all_user_tokenisation_messages)} total tokenisation messages for {len(user_contexts)} user(s)")
+                ai_service.send_tokenisation_messages(all_user_tokenisation_messages)
         
         log_structured(
-            correlation_id=meeting_id,
+            correlation_id=bot_id,
             event_type="ai_extraction_completed",
             data={
-                "meeting_id": meeting_id,
                 "bot_id": bot_id,
-                "user_id": user_id,
-                "meeting_count": len(meetings),
+                "user_count": len(user_contexts),
                 "template_name": "Agent Builder Workflow",
                 "agent_code": extraction_results.get("agent_code"),
-                "participant_count": extraction_results.get("participant_count")
+                "participant_count": extraction_results.get("participant_count"),
+                "tokenisation_messages_per_user": len(base_tokenisation_messages)
             }
         )
         
-        logger.info(f"[AI-EXTRACTION] AI extraction completed successfully for bot {bot_id}: {len(meetings)} meeting(s) updated")
+        logger.info(f"[AI-EXTRACTION] Completed for bot {bot_id}: {len(user_contexts)} user(s), {len(base_tokenisation_messages)} tokenisation msg(s) each")
         
     except Exception as e:
-        logger.error(f"[AI-EXTRACTION] AI extraction processing failed: {e}", exc_info=True)
+        logger.error(f"[AI-EXTRACTION] Failed: {e}", exc_info=True)
         
         # Log error to Cosmos if we have context
         try:
             log_error_sync(
-                user_id=message_data.get("user_id", "unknown"),
-                client_id=message_data.get("client_id", "default"),
+                user_id=message_data.get("user_id") or (user_contexts[0].get("user_id") if user_contexts else "unknown"),
+                client_id=message_data.get("client_id") or (user_contexts[0].get("client_id") if user_contexts else "default"),
                 message=f"[RECALL] AI extraction failed with exception",
                 correlation_id=message_data.get("bot_id", "unknown"),
                 error=e,
-                meeting_id=message_data.get("meeting_id", "unknown")
+                meeting_id=message_data.get("primary_meeting_id") or message_data.get("meeting_id", "unknown")
             )
         except:
             pass  # Don't fail if logging fails
