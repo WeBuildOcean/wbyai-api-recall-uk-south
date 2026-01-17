@@ -6,6 +6,9 @@ Returns the preprocessed transcript document from recall-preprocessed container
 
 Each user now has their own preprocessed document keyed by their meeting_id,
 allowing proper client_id filtering for SPA access in joint meeting scenarios.
+
+CRITICAL: meeting_id format is "{user_id}_{calendar_event_id}" to support multiple users
+in the same meeting. Each user has their own preprocessed document with id "extraction_{meeting_id}".
 """
 
 import azure.functions as func

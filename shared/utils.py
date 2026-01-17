@@ -270,3 +270,109 @@ async def check_user_credits(user_id: str) -> tuple[bool, float, str]:
         logger.error(f"Failed to check user credits: {e}")
         # Fail safe - deny access if we can't check
         return False, 0.0, f"Unable to verify credits: {str(e)}"
+
+
+async def schedule_bot_with_dedup_handling(
+    calendar_event_id: str,
+    meeting_url: str,
+    user_id: str,
+    bot_config_payload: Dict[str, Any]
+) -> Dict[str, Any]:
+    """
+    Schedule a bot for a calendar event, handling the case where a bot already exists.
+    
+    When multiple users are in the same meeting, the first user to schedule creates the bot.
+    Subsequent users will get a "bot already exists" error from Recall.ai due to the
+    deduplication_key (meeting_url). This function handles that gracefully by:
+    1. Trying to schedule the bot
+    2. If it fails with "already exists", find the existing bot_id
+    3. Return the bot_id either way
+    
+    Args:
+        calendar_event_id: Recall's calendar event ID
+        meeting_url: Meeting URL (used for finding existing bot)
+        user_id: User ID for fallback query
+        bot_config_payload: Bot configuration payload for Recall API
+    
+    Returns:
+        Dict with:
+        - bot_id: The bot ID (new or existing)
+        - bot_start_time: Scheduled start time (may be None for existing bots)
+        - was_existing: True if bot already existed, False if newly created
+    """
+    try:
+        # Try to schedule the bot
+        response = await recall_api_request(
+            method="POST",
+            endpoint=f"/api/v2/calendar-events/{calendar_event_id}/bot/",
+            json_data=bot_config_payload
+        )
+        
+        # Success - new bot created
+        bot_data = response.get("bot", {})
+        bot_id = bot_data.get("id")
+        bot_start_time = response.get("start_time")
+        
+        logger.info(f"[BOT-SCHEDULE] New bot created: {bot_id} for event {calendar_event_id}")
+        
+        return {
+            "bot_id": bot_id,
+            "bot_start_time": bot_start_time,
+            "was_existing": False
+        }
+        
+    except Exception as e:
+        error_str = str(e).lower()
+        
+        # Check if this is a "bot already exists" error
+        # Recall.ai typically returns 400 or 409 with message about duplicate/existing bot
+        is_duplicate_error = any(keyword in error_str for keyword in [
+            "already",
+            "duplicate",
+            "exists",
+            "deduplication"
+        ])
+        
+        if not is_duplicate_error:
+            # This is a real error, re-raise it
+            logger.error(f"[BOT-SCHEDULE] Failed to schedule bot: {e}")
+            raise
+        
+        # Bot already exists - find it from another user's meeting record
+        logger.info(f"[BOT-SCHEDULE] Bot already exists for meeting_url, finding existing bot_id")
+        
+        try:
+            meetings_container = get_cosmos_container("recall-meetings")
+            
+            # Query for any meeting with same meeting_url that has a bot_id
+            query = f"""
+            SELECT c.bot_id FROM c 
+            WHERE c.meeting_url = '{meeting_url}'
+            AND c.bot_id != null
+            AND c.bot_scheduled = true
+            """
+            
+            existing_meetings = list(meetings_container.query_items(
+                query,
+                enable_cross_partition_query=True
+            ))
+            
+            if existing_meetings and existing_meetings[0].get("bot_id"):
+                existing_bot_id = existing_meetings[0]["bot_id"]
+                logger.info(f"[BOT-SCHEDULE] Found existing bot_id: {existing_bot_id} for meeting_url")
+                
+                return {
+                    "bot_id": existing_bot_id,
+                    "bot_start_time": None,  # Unknown for existing bot
+                    "was_existing": True
+                }
+            
+            # Couldn't find existing bot - this shouldn't happen but handle it
+            logger.error(f"[BOT-SCHEDULE] Duplicate error but couldn't find existing bot for meeting_url: {meeting_url}")
+            raise Exception(f"Bot scheduling failed and couldn't find existing bot: {e}")
+            
+        except Exception as lookup_error:
+            if "Bot scheduling failed" in str(lookup_error):
+                raise
+            logger.error(f"[BOT-SCHEDULE] Failed to lookup existing bot: {lookup_error}")
+            raise Exception(f"Bot scheduling failed: {e}")

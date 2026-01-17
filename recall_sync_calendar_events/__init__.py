@@ -11,6 +11,10 @@ For each user with calendar_connected = true:
 3. Fetch meeting title from meeting_metadata API
 4. Handle deleted events - mark as cancelled and remove bots
 5. Mark events with bot_scheduled: false for the scheduler to pick up
+
+CRITICAL: meeting_id format is "{user_id}_{calendar_event_id}" to support multiple users
+in the same meeting. Each user gets their own meeting record with the same calendar_event_id
+but different meeting_id. The calendar_event_id field stores Recall's event ID for API calls.
 """
 
 import azure.functions as func
@@ -203,8 +207,10 @@ async def sync_calendar(
         
         sync_results["events_with_urls"] += 1
         
-        # Use event_id as meeting_id for calendar events
-        meeting_id = event_id
+        # CRITICAL: Use user_id + event_id as meeting_id to support multiple users in same meeting
+        # Each user gets their own meeting record, preventing overwrites when 2 users share a meeting
+        # Format: "{user_id}_{calendar_event_id}"
+        meeting_id = f"{user_id}_{event_id}"
         
         # Check if event already exists
         try:
@@ -245,10 +251,10 @@ async def sync_calendar(
             # Update meeting document to reflect deletion
             meeting_doc = {
                 "id": meeting_id,
-                "meeting_id": meeting_id,
+                "meeting_id": meeting_id,  # Format: {user_id}_{calendar_event_id}
                 "user_id": user_id,
                 "client_id": client_id,
-                "calendar_event_id": event_id,
+                "calendar_event_id": event_id,  # Recall's event ID for API calls
                 "calendar_id": event.get("calendar_id"),
                 "meeting_url": meeting_url,
                 "meeting_title": existing_meeting.get("meeting_title") if existing_meeting else None,
@@ -302,10 +308,10 @@ async def sync_calendar(
         # Create complete meeting document with calendar event data
         meeting_doc = {
             "id": meeting_id,
-            "meeting_id": meeting_id,
+            "meeting_id": meeting_id,  # Format: {user_id}_{calendar_event_id}
             "user_id": user_id,
             "client_id": client_id,
-            "calendar_event_id": event_id,
+            "calendar_event_id": event_id,  # Recall's event ID for API calls
             "calendar_id": event.get("calendar_id"),
             "meeting_url": meeting_url,
             "meeting_title": meeting_title,

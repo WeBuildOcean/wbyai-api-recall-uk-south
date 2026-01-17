@@ -10,14 +10,17 @@ Multi-User Joint Meeting Support:
 - Sends tokenisation messages for EACH user (billing per user)
 - Allows each user to access data via their own client_id in the SPA
 
+CRITICAL: meeting_id format is "{user_id}_{calendar_event_id}" to support multiple users
+in the same meeting. Each user gets their own extraction document with id "extraction_{meeting_id}".
+
 Message format:
 {
     "bot_id": "xyz-456",
-    "primary_meeting_id": "abc-123",
-    "primary_preprocessed_id": "extraction_abc-123",
+    "primary_meeting_id": "{user_id}_{calendar_event_id}",
+    "primary_preprocessed_id": "extraction_{user_id}_{calendar_event_id}",
     "user_contexts": [
-        {"meeting_id": "meeting_abc", "user_id": "user1@example.com", "client_id": "ClientA"},
-        {"meeting_id": "meeting_def", "user_id": "user2@example.com", "client_id": "ClientB"}
+        {"meeting_id": "{user1_id}_{event_id}", "user_id": "f01496a0-...", "client_id": "ClientA"},
+        {"meeting_id": "{user2_id}_{event_id}", "user_id": "a1b2c3d4-...", "client_id": "ClientB"}
     ]
 }
 """

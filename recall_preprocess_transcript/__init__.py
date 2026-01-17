@@ -29,14 +29,17 @@ Multi-User Joint Meeting Support:
 - Allows each user to access data via their own client_id in the SPA
 - Single preprocessing pass, multiple document outputs
 
+CRITICAL: meeting_id format is "{user_id}_{calendar_event_id}" to support multiple users
+in the same meeting. Each user gets their own preprocessed document with id "extraction_{meeting_id}".
+
 Message format:
 {
-    "meeting_id": "abc-123",
+    "meeting_id": "{user_id}_{calendar_event_id}",
     "bot_id": "xyz-456", 
-    "user_id": "paul@webuildyourai.com",
+    "user_id": "f01496a0-41a1-45a7-ae9e-770fa0da52cb",
     "client_id": "WebuildYourAI",
-    "transcript_id": "transcript_abc-123",
-    "all_meeting_ids": ["meeting_abc", "meeting_def"]
+    "transcript_id": "transcript_{bot_id}",
+    "all_meeting_ids": ["{user1_id}_{event_id}", "{user2_id}_{event_id}"]
 }
 """
 

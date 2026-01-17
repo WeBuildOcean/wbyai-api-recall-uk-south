@@ -1,7 +1,13 @@
 """
 HTTP Trigger: Remove Bot from Calendar Event
 
-DELETE /api/recall/calendar/event/{event_id}/bot?user_email=user@example.com
+DELETE /api/recall/calendar/event/{event_id}/bot?user_id=f01496a0-...
+
+NOTE: user_email parameter is deprecated, use user_id instead.
+Both are supported for backward compatibility.
+
+CRITICAL: meeting_id format is "{user_id}_{calendar_event_id}" to support multiple users
+in the same meeting. The event_id from the route is the calendar_event_id from Recall.
 """
 
 import azure.functions as func
@@ -15,11 +21,12 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
     logger.info('recall_remove_bot_from_event function triggered')
     
     event_id = req.route_params.get('event_id')
-    user_email = req.params.get('user_email')
+    # Support both user_id (preferred) and user_email (deprecated) for backward compatibility
+    user_id = req.params.get('user_id') or req.params.get('user_email')
     
-    if not user_email:
+    if not user_id:
         return func.HttpResponse(
-            json.dumps({"error": "user_email query parameter is required"}),
+            json.dumps({"error": "user_id query parameter is required"}),
             status_code=400,
             mimetype="application/json"
         )
@@ -40,8 +47,8 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         
         try:
             user_record = users_container.read_item(
-                item=user_email,
-                partition_key=user_email
+                item=user_id,
+                partition_key=user_id
             )
             calendar_id = user_record.get("calendar_id")
             
@@ -71,31 +78,29 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
             endpoint=f"/api/v2/calendar-events/{event_id}/bots/"
         )
         
-        # Update meeting record status in Cosmos DB (if exists)
+        # Update meeting record status in Cosmos DB
+        # CRITICAL: meeting_id format is "{user_id}_{calendar_event_id}"
         meetings_container = get_cosmos_container("recall-meetings")
+        meeting_id = f"{user_id}_{event_id}"
         
-        # Query for meeting with this calendar_event_id
-        query = "SELECT * FROM c WHERE c.calendar_event_id = @event_id AND c.user_email = @user_email"
-        items = list(meetings_container.query_items(
-            query=query,
-            parameters=[
-                {"name": "@event_id", "value": event_id},
-                {"name": "@user_email", "value": user_email}
-            ],
-            enable_cross_partition_query=True
-        ))
-        
-        if items:
-            meeting = items[0]
+        try:
+            meeting = meetings_container.read_item(item=meeting_id, partition_key=meeting_id)
             meeting['status'] = 'cancelled'
+            meeting['bot_scheduled'] = False
+            meeting['bot_id'] = None
+            meeting['bot_status'] = 'cancelled'
             meetings_container.upsert_item(meeting)
+            logger.info(f"Meeting {meeting_id} marked as cancelled")
+        except CosmosResourceNotFoundError:
+            logger.warning(f"Meeting {meeting_id} not found in Cosmos DB")
         
         log_structured(
             correlation_id=event_id,
             event_type="bot_removed_from_event",
             data={
                 "event_id": event_id,
-                "user_email": user_email
+                "user_id": user_id,
+                "meeting_id": meeting_id
             }
         )
         

@@ -33,23 +33,27 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
             endpoint=f"/api/v1/bot/{bot_id}"
         )
         
-        # Update meeting record status
+        # Update ALL meeting records for this bot (multiple users may share the same bot)
         meetings_container = get_cosmos_container("recall-meetings")
         query = f"SELECT * FROM c WHERE c.bot_id = '{bot_id}'"
         meetings = list(meetings_container.query_items(query, enable_cross_partition_query=True))
         
-        if meetings:
-            meeting = meetings[0]
+        updated_at = datetime.utcnow().isoformat()
+        for meeting in meetings:
             meeting["status"] = "cancelled"
-            meeting["updated_at"] = datetime.utcnow().isoformat()
+            meeting["bot_status"] = "cancelled"
+            meeting["bot_scheduled"] = False
+            meeting["updated_at"] = updated_at
             meetings_container.upsert_item(meeting)
-            
+            logger.info(f"Meeting {meeting['meeting_id']} marked as cancelled due to bot deletion")
+        
+        if meetings:
             log_structured(
-                correlation_id=meeting["meeting_id"],
+                correlation_id=bot_id,
                 event_type="bot_deleted",
                 data={
                     "bot_id": bot_id,
-                    "user_email": meeting.get("user_email")
+                    "meeting_count": len(meetings)
                 }
             )
         

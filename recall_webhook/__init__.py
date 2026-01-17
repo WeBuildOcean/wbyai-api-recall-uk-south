@@ -11,6 +11,11 @@ Handles webhooks from Recall.ai (via Svix):
 - calendar.update: Update calendar connection status
 - transcript.done: Process completed transcripts
 - slack_team.*: Manage Slack workspace integrations
+
+CRITICAL: meeting_id format is "{user_id}_{calendar_event_id}" to support multiple users
+in the same meeting. When a bot completes, we find ALL meeting records by bot_id and update
+each one. Transcripts are stored with shared_transcript_id (transcript_{bot_id}) so all users
+can access the same transcript data.
 """
 
 import azure.functions as func
@@ -25,7 +30,8 @@ from shared.utils import (
     log_structured,
     store_log_entry,
     get_secret,
-    fetch_meeting_metadata
+    fetch_meeting_metadata,
+    schedule_bot_with_dedup_handling
 )
 from shared.ai_extraction import AIExtractionService
 from shared.models import TranscriptRecord
@@ -1035,16 +1041,20 @@ async def schedule_urgent_meetings(user_id: str, calendar_id: str) -> None:
             }
             
             # Schedule bot via Recall V2 Calendar Events API
-            response = await recall_api_request(
-                method="POST",
-                endpoint=f"/api/v2/calendar-events/{calendar_event_id}/bot/",
-                json_data=bot_config_payload
+            # Uses dedup handling to gracefully handle case where another user already scheduled
+            result = await schedule_bot_with_dedup_handling(
+                calendar_event_id=calendar_event_id,
+                meeting_url=meeting_url,
+                user_id=user_id,
+                bot_config_payload=bot_config_payload
             )
             
-            # Extract bot details from response
-            bot_data = response.get("bot", {})
-            bot_id = bot_data.get("id")
-            bot_start_time = response.get("start_time")
+            bot_id = result["bot_id"]
+            bot_start_time = result["bot_start_time"]
+            was_existing = result["was_existing"]
+            
+            if was_existing:
+                logger.info(f"URGENT: Bot already existed for meeting {meeting_id}, linking to existing bot_id: {bot_id}")
             
             # Update meeting with bot scheduling info - CRITICAL: Set bot_id at top level for easy querying
             meeting["bot_scheduled"] = True
@@ -1065,29 +1075,31 @@ async def schedule_urgent_meetings(user_id: str, calendar_id: str) -> None:
             
             scheduled_count += 1
             
-            logger.info(f"URGENT: Bot scheduled for meeting {meeting_id} (starts {scheduled_start}), bot_id: {bot_id}")
+            logger.info(f"URGENT: Bot scheduled for meeting {meeting_id} (starts {scheduled_start}), bot_id: {bot_id}, was_existing: {was_existing}")
             
             # Log urgent bot scheduling to Cosmos
             log_info_sync(
                 user_id=user_id,
                 client_id=client_id,
-                message=f"[RECALL] Urgent bot scheduled for meeting starting at {scheduled_start}",
+                message=f"[RECALL] Urgent bot {'linked' if was_existing else 'scheduled'} for meeting starting at {scheduled_start}",
                 correlation_id=bot_id,
                 meeting_id=meeting_id,
                 calendar_event_id=calendar_event_id,
-                scheduled_start=scheduled_start
+                scheduled_start=scheduled_start,
+                was_existing=was_existing
             )
             
             log_structured(
                 correlation_id=meeting_id,
-                event_type="urgent_bot_scheduled",
+                event_type="urgent_bot_scheduled" if not was_existing else "urgent_bot_linked_existing",
                 data={
                     "meeting_id": meeting_id,
                     "calendar_event_id": calendar_event_id,
                     "bot_id": bot_id,
                     "user_id": user_id,
                     "scheduled_start": scheduled_start,
-                    "scheduled_via": "webhook_immediate"
+                    "scheduled_via": "webhook_immediate",
+                    "was_existing": was_existing
                 }
             )
             

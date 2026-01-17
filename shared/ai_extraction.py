@@ -244,7 +244,9 @@ class AIExtractionService:
             emailsummarisation: Whether to generate email summary
         
         Returns:
-            Complete extraction result matching Agent Builder output structure
+            Complete extraction result matching Agent Builder output structure.
+            IMPORTANT: tokenisation_messages are included in the result but NOT sent.
+            The caller is responsible for sending tokenisation messages for each user.
         """
         logger.info(f"[AI-EXTRACTION] Running meeting extraction for user {user_id}")
         
@@ -263,11 +265,12 @@ class AIExtractionService:
         # Run the Agent Builder workflow
         result = await run_workflow(workflow_input)
         
-        # Extract and send tokenisation messages
-        tokenisation_messages = result.pop("tokenisation_messages", [])
-        if tokenisation_messages:
-            logger.info(f"[AI-EXTRACTION] Sending {len(tokenisation_messages)} tokenisation messages")
-            self.send_tokenisation_messages(tokenisation_messages)
+        # CRITICAL: Do NOT send tokenisation messages here!
+        # The caller (recall_process_ai_extraction) is responsible for sending
+        # tokenisation messages for EACH user in joint meeting scenarios.
+        # If we send here, only the primary user gets billed.
         
-        logger.info(f"[AI-EXTRACTION] Completed meeting extraction for user {user_id}")
+        tokenisation_count = len(result.get("tokenisation_messages", []))
+        logger.info(f"[AI-EXTRACTION] Completed meeting extraction for user {user_id}, {tokenisation_count} tokenisation messages prepared")
+        
         return result

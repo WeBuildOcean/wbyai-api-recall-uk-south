@@ -9,6 +9,10 @@ Logic:
 3. Update meeting record with bot_scheduled = true and bot details
 
 This ensures bots join meetings on time without requiring manual intervention.
+
+CRITICAL: meeting_id format is "{user_id}_{calendar_event_id}" to support multiple users
+in the same meeting. The calendar_event_id field is used for Recall API calls.
+Bot deduplication uses meeting_url to ensure only ONE bot joins regardless of how many users.
 """
 
 import azure.functions as func
@@ -18,7 +22,8 @@ from typing import Dict, Any
 from shared.utils import (
     recall_api_request,
     get_cosmos_container,
-    log_structured
+    log_structured,
+    schedule_bot_with_dedup_handling
 )
 from shared.models import BotConfig
 
@@ -132,17 +137,20 @@ async def schedule_bot_for_meeting(
     
     try:
         # Schedule bot via Recall V2 Calendar Events API
-        # POST /api/v2/calendar-events/{id}/bot/
-        response = await recall_api_request(
-            method="POST",
-            endpoint=f"/api/v2/calendar-events/{calendar_event_id}/bot/",
-            json_data=bot_config_payload
+        # Uses dedup handling to gracefully handle case where another user already scheduled
+        result = await schedule_bot_with_dedup_handling(
+            calendar_event_id=calendar_event_id,
+            meeting_url=meeting_url,
+            user_id=user_id,
+            bot_config_payload=bot_config_payload
         )
         
-        # Extract bot details from response
-        bot_data = response.get("bot", {})
-        bot_id = bot_data.get("id")
-        bot_start_time = response.get("start_time")
+        bot_id = result["bot_id"]
+        bot_start_time = result["bot_start_time"]
+        was_existing = result["was_existing"]
+        
+        if was_existing:
+            logger.info(f"Bot already existed for meeting {meeting_id}, linking to existing bot_id: {bot_id}")
         
         # Update meeting with bot scheduling info - CRITICAL: Set bot_id at top level for easy querying
         meeting["bot_scheduled"] = True
@@ -167,13 +175,14 @@ async def schedule_bot_for_meeting(
         
         log_structured(
             correlation_id=meeting_id,
-            event_type="bot_scheduled",
+            event_type="bot_scheduled" if not was_existing else "bot_linked_existing",
             data={
                 "meeting_id": meeting_id,
                 "calendar_event_id": calendar_event_id,
                 "bot_id": bot_id,
                 "user_id": user_id,
-                "start_time": start_time
+                "start_time": start_time,
+                "was_existing": was_existing
             }
         )
         

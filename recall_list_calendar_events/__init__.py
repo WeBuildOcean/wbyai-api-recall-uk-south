@@ -1,10 +1,13 @@
 """
 HTTP Trigger: List Calendar Events
 
-GET /api/calendar/events?user_id=user@example.com&client_id=default&calendar_provider=microsoft_outlook
+GET /api/calendar/events?user_id=f01496a0-...&client_id=default&calendar_provider=microsoft_outlook
 
 Returns upcoming calendar events from Recall.ai calendar integration.
 Now supports querying specific calendar by provider (google_calendar or microsoft_outlook).
+
+The meeting_id returned is in format "{user_id}_{calendar_event_id}" to support multiple users
+in the same meeting.
 """
 
 import azure.functions as func
