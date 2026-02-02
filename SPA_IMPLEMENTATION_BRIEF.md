@@ -847,10 +847,15 @@ test('participant can submit responses', async ({ page }) => {
 
 ## 📚 Reference Documentation
 
-**Backend API Docs:**
-- [API_QUICK_REFERENCE.md](./API_QUICK_REFERENCE.md) - All endpoints with examples
+**Essential Documents (START HERE):**
+1. **[SPA_IMPLEMENTATION_BRIEF.md](./SPA_IMPLEMENTATION_BRIEF.md)** ⭐ - This file (UI/UX specs)
+2. **[SPA_TYPESCRIPT_MODELS.ts](./SPA_TYPESCRIPT_MODELS.ts)** 🔷 - TypeScript interfaces (copy to your project)
+3. **[API_QUICK_REFERENCE.md](./API_QUICK_REFERENCE.md)** 🔌 - API endpoints with curl examples
+
+**Additional Backend Docs:**
 - [PHASE_2_DEPLOYMENT.md](./PHASE_2_DEPLOYMENT.md) - Deployment details
 - [README.md](./README.md) - Complete API reference
+- [shared/models.py](./shared/models.py) - Python Pydantic models
 
 **Implementation Details:**
 - [PHASE_2_COMPLETION.md](./PHASE_2_COMPLETION.md) - Feature specifications
