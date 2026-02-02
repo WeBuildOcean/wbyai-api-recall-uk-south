@@ -1,8 +1,13 @@
-# SPA Implementation Brief - Meeting Prep Agent Frontend
+# SPA Implementation Brief - Meeting Agents Frontend
 
 ## 🎯 Overview
 
-The backend API now has **comprehensive Meeting Preparation Agent features** fully deployed to sandbox. Your task is to build the frontend UI for all these features across **Phase 1 (MVP)** and **Phase 2 (Enhanced)**.
+The backend API now has **two AI-powered meeting agent systems** fully deployed to sandbox:
+
+1. **Post-Meeting Email Automation Agent** - Sends personalized summaries AFTER meetings
+2. **Meeting Preparation Agent** - Sends briefing packs BEFORE meetings
+
+Your task is to build the frontend UI for these agents across **Phase 1 (MVP)** and **Phase 2 (Enhanced)**.
 
 **Backend Base URL (Sandbox):** `https://sandbox-recall-uksouth.azurewebsites.net/api`
 
@@ -10,7 +15,62 @@ The backend API now has **comprehensive Meeting Preparation Agent features** ful
 
 ## 📦 Phase 1 Features (MVP) - Already Deployed
 
-### 1. Pre-Meeting Briefing Pack Viewer
+### Agent 1: Post-Meeting Email Automation Agent ✉️
+
+**What it does:** Automatically sends personalized email summaries to all participants AFTER meeting completion.
+
+**Backend Status:** ✅ Fully deployed and operational
+- Triggers automatically after AI extraction completes
+- Personalizes action items per participant
+- Sends via Azure Communication Services
+- Tracks delivery in Cosmos DB
+
+**Frontend UI Needed:**
+
+#### Settings Panel
+Add to user settings page:
+```
+Post-Meeting Emails
+━━━━━━━━━━━━━━━━━━━━━━
+☑ Send me post-meeting summaries
+☑ Send to all participants (if I'm the organizer)
+☑ Personalize action items per participant
+☐ Include full transcript in email
+
+[Save Settings]
+```
+
+#### Email History Viewer (Optional)
+Add to meeting details page:
+```
+📧 Email Delivery Status
+
+Sent to 5 participants on Feb 2, 2026 at 3:45 PM
+
+✓ alice@example.com - Delivered
+✓ bob@example.com - Delivered
+✓ carol@example.com - Delivered
+⚠ david@example.com - Bounced
+✓ eve@example.com - Delivered
+
+[Resend Failed] [Preview Email]
+```
+
+---
+
+### Agent 2: Meeting Preparation Agent 📋
+
+**What it does:** Sends briefing packs 24 hours BEFORE scheduled meetings with historical context and AI-generated agendas.
+
+**Backend Status:** ✅ Fully deployed and operational
+- Timer function runs daily at 10 AM UTC
+- Generates briefing packs with historical analysis
+- Sends emails 24-30 hours before meetings
+- Tracks delivery in Cosmos DB
+
+**Frontend UI Needed:**
+
+#### 2.1 Pre-Meeting Briefing Pack Viewer
 
 **Backend Endpoint:** `GET /prep/briefing/{meeting_id}?user_id={guid}`
 
@@ -106,7 +166,7 @@ Recommendation: Good meeting time based on historical patterns
 
 ---
 
-### 2. AI Agenda Suggestion Button
+#### 2.2 AI Agenda Suggestion Button
 
 **Backend Endpoint:** `POST /prep/agenda-suggest`
 
@@ -160,9 +220,37 @@ Suggested Agenda:
 
 ---
 
+#### 2.3 Meeting Prep Settings Panel
+Add to user settings page:
+```
+Meeting Preparation
+━━━━━━━━━━━━━━━━━━━━━━
+☑ Enable meeting preparation briefings
+☑ Send briefing packs 24 hours before meetings
+☑ Include historical context from previous meetings
+☑ Auto-generate AI agenda suggestions
+☑ Email notifications for briefing packs
+
+[Save Settings]
+```
+
+---
+
 ## 📦 Phase 2 Features (Enhanced) - Just Deployed
 
-### 3. Pre-Meeting Questionnaire System
+### Extension 1: Pre-Meeting Questionnaire System 📝
+
+**What it does:** Extends Meeting Preparation Agent to collect participant input BEFORE meetings with AI aggregation.
+
+**Backend Status:** ✅ Fully deployed and operational
+- Create custom questionnaires per meeting
+- Anonymous submission by participants
+- AI aggregates responses at 50%+ threshold
+- Includes in briefing pack
+
+**Frontend UI Needed:**
+
+#### 3.1 Questionnaire Creator (Meeting Organizer)
 
 #### 3.1 Questionnaire Creator (Meeting Organizer)
 
@@ -390,7 +478,22 @@ Individual Responses:
 
 ---
 
-### 4. Advanced Smart Scheduling Analysis Display
+---
+
+### Extension 2: Advanced Smart Scheduling Analysis 🌍⏰
+
+**What it does:** Extends Meeting Preparation Agent with comprehensive 5-dimensional scheduling analysis.
+
+**Backend Status:** ✅ Fully deployed and operational
+- Timezone optimization
+- Workload balancing
+- Meeting fatigue detection
+- Conflict detection
+- Historical pattern analysis
+
+**Frontend UI Needed:**
+
+#### 4.1 Smart Scheduling Analysis Display
 
 **Backend:** Included in briefing pack response
 
@@ -663,7 +766,17 @@ test('participant can submit responses', async ({ page }) => {
 
 ## 📋 Implementation Checklist
 
-### Phase 1 (Priority 1)
+### Phase 1 - Agent 1: Post-Meeting Email Agent (Priority 3)
+- [ ] Email settings panel
+  - [ ] Enable/disable toggle
+  - [ ] Personalization options
+  - [ ] Participant selection
+- [ ] Email history viewer (optional)
+  - [ ] Delivery status
+  - [ ] Resend failed emails
+  - [ ] Preview sent emails
+
+### Phase 1 - Agent 2: Meeting Preparation Agent (Priority 1)
 - [ ] Briefing Pack Viewer page
   - [ ] Meeting overview section
   - [ ] Previous meetings table
@@ -677,7 +790,12 @@ test('participant can submit responses', async ({ page }) => {
   - [ ] Results modal
   - [ ] Accept/edit functionality
 
-### Phase 2 (Priority 2)
+- [ ] Meeting prep settings panel
+  - [ ] Enable/disable briefing packs
+  - [ ] Timing preferences
+  - [ ] Historical context options
+
+### Phase 2 - Extension 1: Questionnaire System (Priority 2)
 - [ ] Questionnaire Creator form
   - [ ] Dynamic question builder
   - [ ] Participant selection
@@ -691,6 +809,7 @@ test('participant can submit responses', async ({ page }) => {
   - [ ] AI-generated brief
   - [ ] Individual responses view
   - [ ] Export functionality
+### Phase 2 - Extension 2: Smart Scheduling (Priority 2)
 - [ ] Advanced Smart Scheduling Display
   - [ ] Timezone analysis visualization
   - [ ] Workload density chart
