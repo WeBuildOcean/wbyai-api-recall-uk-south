@@ -12,9 +12,9 @@ Azure Function App providing meeting transcription and AI extraction services vi
 - **Runtime:** Python 3.12, Azure Functions V2
 - **Route Prefix:** `/recall` (configured in host.json)
 - **Authentication:** Function-level auth (most endpoints), Anonymous (webhook only)
-- **Integrations:** Recall.ai API, Cosmos DB, Service Bus, Key Vault, OpenAI Agents
-- **Databases:** 
-  - `webuildyourai` (Cosmos): recall-meetings, recall-transcripts, recall-settings, recall-users, recall-templates
+- **Integrations:** Recall.ai API, Cosmos DB, Service Bus, Key Vault, OpenAI Agents, Azure Communication Services
+- **Databases:**
+  - `webuildyourai` (Cosmos): recall-meetings, recall-transcripts, recall-settings, recall-users, recall-templates, recall-meeting-prep, recall-email-delivery
   - `analytics` (Cosmos): recall-agent-actions
 
 ---
@@ -504,6 +504,111 @@ Removes scheduled bot from a calendar event.
 
 ---
 
+### Meeting Preparation Agent
+
+#### Get Briefing Pack
+**GET** `/recall/prep/briefing-pack/{meeting_id}?user_id={guid}`
+Retrieves pre-meeting briefing pack with historical context and AI-generated agenda.
+
+**Query Parameters:**
+- `user_id` (required): User GUID requesting the briefing pack
+
+**Response (200):**
+```json
+{
+  "meeting_id": "meeting_xxx",
+  "user_id": "guid",
+  "participants": ["user1@example.com", "user2@example.com"],
+  "scheduled_start": "2026-02-03T14:00:00Z",
+  "briefing_pack": {
+    "previous_meetings": [
+      {
+        "id": "meeting_abc",
+        "title": "Q4 Planning",
+        "date": "2026-01-15T10:00:00Z",
+        "participants": ["user1@example.com", "user2@example.com"],
+        "summary": "Discussed Q4 goals and budget"
+      }
+    ],
+    "open_action_items": [
+      {
+        "task": "Review budget proposal",
+        "assignee": "John Doe",
+        "due_date": "2026-02-10",
+        "status": "open",
+        "from_meeting": "meeting_abc"
+      }
+    ],
+    "pending_decisions": [
+      {
+        "decision": "Approve Q1 marketing budget",
+        "context": "Requires executive approval",
+        "from_meeting": "meeting_abc",
+        "status": "pending"
+      }
+    ],
+    "suggested_agenda": [
+      "Review previous action items",
+      "Discuss Q1 planning",
+      "Budget approval decision",
+      "Team updates and blockers"
+    ],
+    "smart_scheduling_suggestions": {
+      "typical_meeting_time": "14:00",
+      "average_duration_minutes": 45,
+      "participant_overlap": 2,
+      "recommendation": "Good meeting time based on historical patterns"
+    }
+  },
+  "created_at": "2026-02-02T14:00:00Z",
+  "updated_at": "2026-02-02T14:00:00Z"
+}
+```
+
+**Authorization:**
+- User must be meeting owner or participant
+- Returns 403 Forbidden if unauthorized
+
+---
+
+#### Suggest Agenda
+**POST** `/recall/prep/agenda-suggest`
+Generates AI-powered agenda suggestions based on historical meetings and context.
+
+**Request:**
+```json
+{
+  "user_id": "guid",
+  "participants": ["user1@example.com", "user2@example.com"],
+  "meeting_context": {
+    "title": "Q1 Planning Meeting",
+    "description": "Discuss Q1 goals and budget",
+    "duration_minutes": 60
+  }
+}
+```
+
+**Response (200):**
+```json
+{
+  "suggested_agenda": [
+    "Review previous meeting action items",
+    "Discuss Q1 strategic goals",
+    "Budget approval and allocation",
+    "Team updates and resource planning",
+    "Next steps and action items"
+  ],
+  "context": {
+    "previous_meetings_count": 5,
+    "open_action_items_count": 3,
+    "pending_decisions_count": 2,
+    "generated_at": "2026-02-02T14:00:00Z"
+  }
+}
+```
+
+---
+
 ### Utility Endpoints
 
 #### Generate Prompt
@@ -573,8 +678,22 @@ Automatically schedules bots for upcoming calendar meetings (next 60 minutes).
 ---
 
 #### Sync Calendar Events
-**Schedule:** Every 30 minutes (`0 */30 * * * *`)  
+**Schedule:** Every 30 minutes (`0 */30 * * * *`)
 Syncs calendar events from connected calendars and schedules urgent bots.
+
+---
+
+#### Send Briefing Packs
+**Schedule:** Daily at 10:00 AM UTC (`0 0 10 * * *`)
+Sends pre-meeting briefing packs to users 24-30 hours before scheduled meetings.
+
+**Behavior:**
+- Queries meetings scheduled 24-30 hours in the future
+- Checks user settings for meeting_prep enabled
+- Generates briefing pack with historical context
+- Sends email via Azure Communication Services
+- Tracks delivery status in Cosmos DB
+- Prevents duplicate sends
 
 ---
 
@@ -588,9 +707,17 @@ Preprocesses transcripts after meeting completion (cleanup, formatting).
 ---
 
 #### Process AI Extraction
-**Queue:** `recall-extraction`  
-**Trigger:** Service Bus message  
-Executes AI extraction on transcripts using OpenAI Agents.
+**Queue:** `recall-extraction`
+**Trigger:** Service Bus message
+Executes AI extraction on transcripts using OpenAI Agents. After extraction completes, automatically sends personalized post-meeting summary emails to all participants.
+
+**Post-Meeting Email Features:**
+- Personalized action items per participant
+- Complete meeting summary
+- Key decisions and takeaways
+- Recommendations for next steps
+- Sent via Azure Communication Services
+- Delivery tracking in Cosmos DB
 
 ---
 
@@ -659,7 +786,19 @@ Executes AI extraction on transcripts using OpenAI Agents.
   "settings": {
     "anonymisation": false,
     "default_template_id": "template_xxx",
-    "auto_schedule_bots": true
+    "auto_schedule_bots": true,
+    "meeting_prep": {
+      "enabled": true,
+      "briefing_timing_hours": 24,
+      "email_notifications": true,
+      "include_historical_context": true,
+      "auto_generate_agenda": true
+    },
+    "post_meeting_emails": {
+      "enabled": true,
+      "send_to_all_participants": true,
+      "personalize_action_items": true
+    }
   },
   "created_at": "2025-10-20T12:00:00Z",
   "updated_at": "2025-10-21T09:00:00Z"
@@ -695,6 +834,8 @@ Required secrets (hyphenated naming convention):
 - `MICROSOFT-OAUTH-CLIENT-SECRET` - Microsoft 365 OAuth secret
 - `SERVICE-BUS-CONN` - Azure Service Bus connection string
 - `OPENAI-API-KEY` - OpenAI API key for AI extraction
+- `ACS-CONN` - Azure Communication Services connection string
+- `ACS-EMAIL-SENDER` - Sender email address (e.g., DoNotReply@xxx.azurecomm.net)
 
 ---
 

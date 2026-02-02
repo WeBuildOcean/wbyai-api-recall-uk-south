@@ -173,8 +173,49 @@ class EmailDeliveryRecord(BaseModel):
     id: str
     meeting_id: str
     recipient_email: str
-    email_type: str  # briefing_pack, post_meeting_summary
+    email_type: str  # briefing_pack, post_meeting_summary, questionnaire
     sent_at: Optional[datetime] = None
     delivery_status: str = "pending"  # pending, sent, failed, bounced
     error_message: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class QuestionnaireQuestion(BaseModel):
+    """Single questionnaire question"""
+    question_id: str
+    question_text: str
+    question_type: str = "text"  # text, multiple_choice, rating
+    options: Optional[List[str]] = None  # For multiple_choice questions
+
+
+class QuestionnaireResponse(BaseModel):
+    """Participant's response to questionnaire"""
+    participant_email: str
+    submitted_at: datetime
+    responses: Dict[str, Any]  # question_id -> answer mapping
+
+
+class Questionnaire(BaseModel):
+    """Pre-meeting questionnaire structure"""
+    created_at: datetime
+    sent_at: Optional[datetime] = None
+    questions: List[QuestionnaireQuestion]
+    responses: List[QuestionnaireResponse] = Field(default_factory=list)
+    aggregated_brief: Optional[str] = None
+    aggregated_at: Optional[datetime] = None
+    questionnaire_url: str
+
+
+class SmartSchedulingAnalysis(BaseModel):
+    """Advanced scheduling analysis results"""
+    scheduled_time: str
+    day_of_week: str
+    hour: int
+    warnings: List[str] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    optimal_time: bool
+    timezone_considerations: Optional[Dict[str, Any]] = None
+    workload_analysis: Optional[Dict[str, Any]] = None
+    fatigue_risk: bool = False
+    conflicts_detected: int = 0
+    historical_patterns: Optional[Dict[str, Any]] = None

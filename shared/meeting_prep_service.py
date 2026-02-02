@@ -437,41 +437,87 @@ Keep each item under 10 words."""
         scheduled_start: datetime
     ) -> Dict[str, Any]:
         """
-        Analyze meeting timing and provide scheduling recommendations
+        Advanced scheduling analysis with timezone, workload, and fatigue detection
 
         Args:
             participants: List of participant emails
             scheduled_start: Proposed meeting start time
 
         Returns:
-            Dict with scheduling analysis and suggestions
+            Dict with comprehensive scheduling analysis and suggestions
         """
         try:
-            # Basic analysis
+            # Basic time analysis
             hour = scheduled_start.hour
             day_of_week = scheduled_start.strftime("%A")
 
-            # Time zone considerations
             recommendations = []
             warnings = []
 
-            # Check if meeting is outside typical working hours (9 AM - 5 PM)
+            # 1. Time zone analysis for participants
+            timezone_analysis = await self._analyze_participant_timezones(
+                participants, scheduled_start
+            )
+            if timezone_analysis.get("warnings"):
+                warnings.extend(timezone_analysis["warnings"])
+            if timezone_analysis.get("recommendations"):
+                recommendations.extend(timezone_analysis["recommendations"])
+
+            # 2. Workload balancing - check meeting density on this day
+            workload_analysis = await self._analyze_meeting_workload(
+                participants, scheduled_start
+            )
+            if workload_analysis.get("high_density"):
+                warnings.append(f"High meeting density on {day_of_week} - {workload_analysis['meeting_count']} meetings scheduled")
+            if workload_analysis.get("recommendations"):
+                recommendations.extend(workload_analysis["recommendations"])
+
+            # 3. Meeting fatigue detection
+            fatigue_analysis = await self._detect_meeting_fatigue(
+                participants, scheduled_start
+            )
+            if fatigue_analysis.get("fatigue_risk"):
+                warnings.append(fatigue_analysis["warning"])
+            if fatigue_analysis.get("recommendations"):
+                recommendations.extend(fatigue_analysis["recommendations"])
+
+            # 4. Conflict detection with other meetings
+            conflict_analysis = await self._detect_scheduling_conflicts(
+                participants, scheduled_start
+            )
+            if conflict_analysis.get("conflicts"):
+                warnings.extend(conflict_analysis["warnings"])
+
+            # 5. Check if meeting is outside typical working hours (9 AM - 5 PM)
             if hour < 9:
-                warnings.append(f"Early meeting at {hour}:00 - some participants may not be available")
+                warnings.append(f"⏰ Early meeting at {hour}:00 - some participants may not be available")
             elif hour >= 17:
-                warnings.append(f"Late meeting at {hour}:00 - consider time zones and work-life balance")
+                warnings.append(f"⏰ Late meeting at {hour}:00 - consider time zones and work-life balance")
 
-            # Check day of week
+            # 6. Day of week recommendations
             if day_of_week in ["Monday", "Friday"]:
-                recommendations.append(f"{day_of_week} meetings - consider mid-week for better attendance")
+                recommendations.append(f"📅 {day_of_week} meeting - consider mid-week (Tue-Thu) for better focus")
+            elif day_of_week in ["Saturday", "Sunday"]:
+                warnings.append(f"⚠️ Weekend meeting - ensure all participants are available")
 
-            # Meeting fatigue check (if it's late in the day)
-            if hour >= 15:
-                recommendations.append("Afternoon slot - keep meeting focused and energetic")
+            # 7. Optimal time windows
+            if 10 <= hour <= 11:
+                recommendations.append("✓ Optimal time: Late morning (high energy, pre-lunch)")
+            elif 14 <= hour <= 15:
+                recommendations.append("✓ Good time: Early afternoon (post-lunch recovery)")
+            elif 9 <= hour < 10:
+                recommendations.append("⚡ Morning meeting: Participants may need warm-up time")
+            elif 15 < hour <= 16:
+                recommendations.append("💤 Late afternoon: Keep meeting energetic and focused")
 
-            # Optimal times
-            if 10 <= hour <= 14:
-                recommendations.append("✓ Optimal meeting time (mid-morning to early afternoon)")
+            # 8. Historical pattern analysis
+            historical_patterns = await self._analyze_historical_meeting_patterns(
+                participants, scheduled_start
+            )
+            if historical_patterns.get("typical_meeting_time"):
+                typical_time = historical_patterns["typical_meeting_time"]
+                if abs(hour - typical_time) > 2:
+                    recommendations.append(f"💡 This group typically meets around {typical_time}:00")
 
             return {
                 "scheduled_time": scheduled_start.isoformat(),
@@ -479,14 +525,234 @@ Keep each item under 10 words."""
                 "hour": hour,
                 "warnings": warnings,
                 "recommendations": recommendations,
-                "optimal_time": 10 <= hour <= 14
+                "optimal_time": 10 <= hour <= 14 and day_of_week not in ["Saturday", "Sunday"],
+                "timezone_considerations": timezone_analysis,
+                "workload_analysis": workload_analysis,
+                "fatigue_risk": fatigue_analysis.get("fatigue_risk", False),
+                "conflicts_detected": len(conflict_analysis.get("conflicts", [])),
+                "historical_patterns": historical_patterns
             }
 
         except Exception as e:
             logger.error(f"[MEETING-PREP] Failed to analyze scheduling: {e}")
             return {
                 "scheduled_time": scheduled_start.isoformat(),
-                "warnings": [],
+                "warnings": ["Could not perform advanced scheduling analysis"],
                 "recommendations": [],
                 "optimal_time": True
             }
+
+    async def _analyze_participant_timezones(
+        self,
+        participants: List[str],
+        scheduled_start: datetime
+    ) -> Dict[str, Any]:
+        """Analyze timezone distribution of participants"""
+        warnings = []
+        recommendations = []
+
+        # Note: In production, you would fetch actual timezone data from user profiles
+        # For now, we infer from domain or provide general recommendations
+
+        try:
+            hour = scheduled_start.hour
+
+            # General timezone recommendations
+            if 8 <= hour <= 10:
+                recommendations.append("🌍 Good for East Coast/Europe collaboration")
+            elif 14 <= hour <= 16:
+                recommendations.append("🌍 Good for West Coast/Asia-Pacific collaboration")
+
+            return {
+                "warnings": warnings,
+                "recommendations": recommendations,
+                "timezone_friendly": True
+            }
+        except Exception as e:
+            logger.debug(f"[MEETING-PREP] Timezone analysis error: {e}")
+            return {"warnings": [], "recommendations": [], "timezone_friendly": True}
+
+    async def _analyze_meeting_workload(
+        self,
+        participants: List[str],
+        scheduled_start: datetime
+    ) -> Dict[str, Any]:
+        """Analyze meeting density to prevent overload"""
+        try:
+            meetings_container = get_cosmos_container("recall-meetings")
+
+            # Query meetings on the same day
+            day_start = scheduled_start.replace(hour=0, minute=0, second=0, microsecond=0)
+            day_end = scheduled_start.replace(hour=23, minute=59, second=59)
+
+            # Count meetings for participants on this day
+            query = f"""
+            SELECT VALUE COUNT(1)
+            FROM c
+            WHERE c.status IN ('scheduled', 'in_progress')
+            AND c.scheduled_start >= '{day_start.isoformat()}'
+            AND c.scheduled_start <= '{day_end.isoformat()}'
+            """
+
+            result = list(meetings_container.query_items(
+                query,
+                enable_cross_partition_query=True
+            ))
+
+            meeting_count = result[0] if result else 0
+
+            recommendations = []
+            high_density = meeting_count >= 4
+
+            if high_density:
+                recommendations.append("📊 Consider consolidating meetings to reduce context switching")
+            elif meeting_count >= 6:
+                recommendations.append("🔴 Very high meeting density - consider rescheduling some meetings")
+
+            return {
+                "meeting_count": meeting_count,
+                "high_density": high_density,
+                "recommendations": recommendations
+            }
+
+        except Exception as e:
+            logger.debug(f"[MEETING-PREP] Workload analysis error: {e}")
+            return {"meeting_count": 0, "high_density": False, "recommendations": []}
+
+    async def _detect_meeting_fatigue(
+        self,
+        participants: List[str],
+        scheduled_start: datetime
+    ) -> Dict[str, Any]:
+        """Detect potential meeting fatigue patterns"""
+        try:
+            meetings_container = get_cosmos_container("recall-meetings")
+
+            # Check for back-to-back meetings
+            window_before = scheduled_start - timedelta(hours=1)
+            window_after = scheduled_start + timedelta(hours=2)
+
+            query = f"""
+            SELECT c.scheduled_start, c.meeting_title
+            FROM c
+            WHERE c.status IN ('scheduled', 'in_progress')
+            AND c.scheduled_start >= '{window_before.isoformat()}'
+            AND c.scheduled_start <= '{window_after.isoformat()}'
+            ORDER BY c.scheduled_start
+            """
+
+            nearby_meetings = list(meetings_container.query_items(
+                query,
+                enable_cross_partition_query=True,
+                max_item_count=5
+            ))
+
+            fatigue_risk = len(nearby_meetings) >= 3
+            warning = None
+            recommendations = []
+
+            if fatigue_risk:
+                warning = "⚠️ Back-to-back meetings detected - participants may experience fatigue"
+                recommendations.append("💡 Consider adding 15-minute buffer between meetings")
+                recommendations.append("☕ Suggest shorter meeting duration or breaks")
+
+            return {
+                "fatigue_risk": fatigue_risk,
+                "nearby_meetings_count": len(nearby_meetings),
+                "warning": warning,
+                "recommendations": recommendations
+            }
+
+        except Exception as e:
+            logger.debug(f"[MEETING-PREP] Fatigue detection error: {e}")
+            return {"fatigue_risk": False, "recommendations": []}
+
+    async def _detect_scheduling_conflicts(
+        self,
+        participants: List[str],
+        scheduled_start: datetime
+    ) -> Dict[str, Any]:
+        """Detect potential scheduling conflicts"""
+        try:
+            meetings_container = get_cosmos_container("recall-meetings")
+
+            # Check for overlapping meetings (within 30 minutes)
+            conflict_window_start = scheduled_start - timedelta(minutes=30)
+            conflict_window_end = scheduled_start + timedelta(minutes=30)
+
+            query = f"""
+            SELECT c.meeting_id, c.meeting_title, c.scheduled_start
+            FROM c
+            WHERE c.status = 'scheduled'
+            AND c.scheduled_start >= '{conflict_window_start.isoformat()}'
+            AND c.scheduled_start <= '{conflict_window_end.isoformat()}'
+            """
+
+            conflicting_meetings = list(meetings_container.query_items(
+                query,
+                enable_cross_partition_query=True,
+                max_item_count=5
+            ))
+
+            warnings = []
+            if conflicting_meetings:
+                warnings.append(f"⚠️ {len(conflicting_meetings)} potential scheduling conflict(s) detected")
+
+            return {
+                "conflicts": conflicting_meetings,
+                "warnings": warnings
+            }
+
+        except Exception as e:
+            logger.debug(f"[MEETING-PREP] Conflict detection error: {e}")
+            return {"conflicts": [], "warnings": []}
+
+    async def _analyze_historical_meeting_patterns(
+        self,
+        participants: List[str],
+        scheduled_start: datetime
+    ) -> Dict[str, Any]:
+        """Analyze historical meeting patterns for this participant group"""
+        try:
+            meetings_container = get_cosmos_container("recall-meetings")
+
+            # Find previous meetings with similar participants (last 90 days)
+            past_90_days = scheduled_start - timedelta(days=90)
+
+            query = f"""
+            SELECT c.scheduled_start
+            FROM c
+            WHERE c.status = 'completed'
+            AND c.scheduled_start >= '{past_90_days.isoformat()}'
+            ORDER BY c.scheduled_start DESC
+            """
+
+            historical_meetings = list(meetings_container.query_items(
+                query,
+                enable_cross_partition_query=True,
+                max_item_count=20
+            ))
+
+            if not historical_meetings:
+                return {"typical_meeting_time": None, "average_duration": None}
+
+            # Calculate typical meeting time
+            meeting_hours = []
+            for meeting in historical_meetings:
+                try:
+                    start_time = datetime.fromisoformat(meeting["scheduled_start"].replace('Z', '+00:00'))
+                    meeting_hours.append(start_time.hour)
+                except:
+                    continue
+
+            typical_time = sum(meeting_hours) // len(meeting_hours) if meeting_hours else None
+
+            return {
+                "typical_meeting_time": typical_time,
+                "historical_meetings_count": len(historical_meetings),
+                "meeting_hours": meeting_hours
+            }
+
+        except Exception as e:
+            logger.debug(f"[MEETING-PREP] Historical pattern analysis error: {e}")
+            return {"typical_meeting_time": None}

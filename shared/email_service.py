@@ -169,6 +169,69 @@ class EmailService:
             logger.error(f"[EMAIL] Error sending post-meeting summary to {recipient_email}: {e}", exc_info=True)
             return False
 
+    async def send_questionnaire(
+        self,
+        recipient_email: str,
+        recipient_name: str,
+        meeting_title: str,
+        meeting_id: str,
+        questionnaire_url: str,
+        scheduled_start: str
+    ) -> bool:
+        """
+        Send pre-meeting questionnaire invitation email
+
+        Args:
+            recipient_email: Recipient's email address
+            recipient_name: Recipient's display name
+            meeting_title: Title of the upcoming meeting
+            meeting_id: Meeting identifier for tracking
+            questionnaire_url: URL to the questionnaire form
+            scheduled_start: Meeting scheduled start time (ISO format)
+
+        Returns:
+            True if email sent successfully, False otherwise
+        """
+        self._ensure_initialized()
+
+        try:
+            # Build email content
+            subject = f"📝 Pre-Meeting Questionnaire: {meeting_title}"
+            html_body = self._render_questionnaire_html(
+                recipient_name=recipient_name,
+                meeting_title=meeting_title,
+                questionnaire_url=questionnaire_url,
+                scheduled_start=scheduled_start
+            )
+            plain_text_body = self._render_questionnaire_text(
+                recipient_name=recipient_name,
+                meeting_title=meeting_title,
+                questionnaire_url=questionnaire_url,
+                scheduled_start=scheduled_start
+            )
+
+            # Send email
+            success = await self._send_email(
+                recipient_email=recipient_email,
+                recipient_name=recipient_name,
+                subject=subject,
+                html_body=html_body,
+                plain_text_body=plain_text_body,
+                email_type="questionnaire",
+                meeting_id=meeting_id
+            )
+
+            if success:
+                logger.info(f"[EMAIL] Questionnaire sent to {recipient_email} for meeting {meeting_id}")
+            else:
+                logger.error(f"[EMAIL] Failed to send questionnaire to {recipient_email}")
+
+            return success
+
+        except Exception as e:
+            logger.error(f"[EMAIL] Error sending questionnaire to {recipient_email}: {e}", exc_info=True)
+            return False
+
     async def _send_email(
         self,
         recipient_email: str,
@@ -574,5 +637,116 @@ class EmailService:
             "Powered by WebuildYourAI Meeting Assistant",
             "https://webuildyourai.com"
         ])
+
+        return "\n".join(lines)
+
+    def _render_questionnaire_html(
+        self,
+        recipient_name: str,
+        meeting_title: str,
+        questionnaire_url: str,
+        scheduled_start: str
+    ) -> str:
+        """Render HTML email for pre-meeting questionnaire"""
+        from datetime import datetime
+        from html import escape
+
+        try:
+            meeting_datetime = datetime.fromisoformat(scheduled_start.replace('Z', '+00:00'))
+            formatted_date = meeting_datetime.strftime("%A, %B %d, %Y at %I:%M %p")
+        except:
+            formatted_date = scheduled_start
+
+        return f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Pre-Meeting Questionnaire</title>
+        </head>
+        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+            <div style="background-color: #f8f9fa; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+                <h2 style="color: #2563eb; margin-top: 0;">📝 Pre-Meeting Questionnaire</h2>
+                <p>Hi {escape(recipient_name)},</p>
+                <p>You have an upcoming meeting: <strong>{escape(meeting_title)}</strong></p>
+                <p>Scheduled for: <strong>{escape(formatted_date)}</strong></p>
+            </div>
+
+            <div style="background-color: #ffffff; padding: 20px; border-left: 4px solid #2563eb; margin-bottom: 20px;">
+                <h3 style="margin-top: 0;">Help Us Prepare</h3>
+                <p>To make this meeting as productive as possible, please take a few minutes to share:</p>
+                <ul>
+                    <li>Your desired outcomes for this meeting</li>
+                    <li>Any blockers or challenges we should discuss</li>
+                    <li>Updates on previous action items</li>
+                </ul>
+            </div>
+
+            <div style="text-align: center; margin: 30px 0;">
+                <a href="{escape(questionnaire_url)}" style="background-color: #2563eb; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                    Fill Out Questionnaire
+                </a>
+            </div>
+
+            <div style="background-color: #f8f9fa; padding: 15px; border-radius: 6px; margin-top: 20px;">
+                <p style="font-size: 14px; color: #666; margin: 0;">
+                    <strong>Note:</strong> Your responses will help create a focused agenda and ensure we address everyone's priorities.
+                </p>
+            </div>
+
+            <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 30px 0;">
+
+            <div style="text-align: center; font-size: 12px; color: #6b7280;">
+                <p>Powered by <strong>WebuildYourAI Meeting Assistant</strong></p>
+                <p><a href="https://webuildyourai.com" style="color: #2563eb; text-decoration: none;">webuildyourai.com</a></p>
+            </div>
+        </body>
+        </html>
+        """
+
+    def _render_questionnaire_text(
+        self,
+        recipient_name: str,
+        meeting_title: str,
+        questionnaire_url: str,
+        scheduled_start: str
+    ) -> str:
+        """Render plain text email for pre-meeting questionnaire"""
+        from datetime import datetime
+
+        try:
+            meeting_datetime = datetime.fromisoformat(scheduled_start.replace('Z', '+00:00'))
+            formatted_date = meeting_datetime.strftime("%A, %B %d, %Y at %I:%M %p")
+        except:
+            formatted_date = scheduled_start
+
+        lines = [
+            f"PRE-MEETING QUESTIONNAIRE",
+            "=" * 50,
+            "",
+            f"Hi {recipient_name},",
+            "",
+            f"You have an upcoming meeting: {meeting_title}",
+            f"Scheduled for: {formatted_date}",
+            "",
+            "HELP US PREPARE",
+            "-" * 50,
+            "",
+            "To make this meeting as productive as possible, please take a few minutes to share:",
+            "",
+            "- Your desired outcomes for this meeting",
+            "- Any blockers or challenges we should discuss",
+            "- Updates on previous action items",
+            "",
+            "FILL OUT QUESTIONNAIRE:",
+            questionnaire_url,
+            "",
+            "NOTE: Your responses will help create a focused agenda and ensure we address everyone's priorities.",
+            "",
+            "---",
+            "Powered by WebuildYourAI Meeting Assistant",
+            "https://webuildyourai.com"
+        ]
 
         return "\n".join(lines)
