@@ -31,8 +31,15 @@ class EmailService:
             from shared.utils import get_secret
 
             # Get ACS connection string and sender email from Key Vault
-            connection_string = get_secret("ACS-CONNECTION-STRING")
-            self._sender_email = get_secret("ACS-EMAIL-SENDER")
+            connection_string = get_secret("ACS-CONN")
+
+            # Try to get sender email, fallback to default if not set
+            try:
+                self._sender_email = get_secret("ACS-EMAIL-SENDER")
+            except:
+                # Fallback to default Azure subdomain format
+                self._sender_email = "DoNotReply@outreach-uksouth.azurecomm.net"
+                logger.warning(f"[EMAIL] ACS-EMAIL-SENDER not found, using default: {self._sender_email}")
 
             # Initialize email client
             self._email_client = EmailClient.from_connection_string(connection_string)
