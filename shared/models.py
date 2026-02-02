@@ -122,3 +122,59 @@ class BotConfig(BaseModel):
             "meeting_metadata": {}  # Enable meeting metadata capture
         }
     )
+
+
+class BriefingPackContent(BaseModel):
+    """Briefing pack content for pre-meeting preparation"""
+    previous_meetings: List[Dict[str, Any]] = Field(default_factory=list)
+    open_action_items: List[Dict[str, Any]] = Field(default_factory=list)
+    pending_decisions: List[Dict[str, Any]] = Field(default_factory=list)
+    suggested_agenda: List[str] = Field(default_factory=list)
+    smart_scheduling_suggestions: Optional[Dict[str, Any]] = None
+
+
+class MeetingPrepRecord(BaseModel):
+    """Meeting preparation record stored in recall-meeting-prep container"""
+    id: str  # Format: prep_{meeting_id}
+    meeting_id: str  # Partition key
+    user_id: str  # User's email address
+    client_id: str = "default"
+    scheduled_start: Optional[datetime] = None
+    participants: List[str] = Field(default_factory=list)
+    briefing_pack: Optional[Dict[str, Any]] = None
+    questionnaire: Optional[Dict[str, Any]] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+    class Config:
+        populate_by_name = True
+
+
+class MeetingPrepSettings(BaseModel):
+    """Meeting preparation settings within user preferences"""
+    enabled: bool = True
+    briefing_timing_hours: int = 24  # Send briefing N hours before meeting
+    email_notifications: bool = True
+    include_historical_context: bool = True
+    auto_generate_agenda: bool = True
+    smart_scheduling_enabled: bool = True
+
+
+class PostMeetingEmailSettings(BaseModel):
+    """Post-meeting email settings within user preferences"""
+    enabled: bool = True
+    send_to_all_participants: bool = True
+    personalize_action_items: bool = True
+    include_full_transcript: bool = False
+
+
+class EmailDeliveryRecord(BaseModel):
+    """Email delivery tracking record"""
+    id: str
+    meeting_id: str
+    recipient_email: str
+    email_type: str  # briefing_pack, post_meeting_summary
+    sent_at: Optional[datetime] = None
+    delivery_status: str = "pending"  # pending, sent, failed, bounced
+    error_message: Optional[str] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)

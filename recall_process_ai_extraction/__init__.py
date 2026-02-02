@@ -95,6 +95,27 @@ async def main(msg: func.ServiceBusMessage):
         primary_user_id = primary_context.get("user_id")
         primary_client_id = primary_context.get("client_id", "default")
         
+        # Check user settings for anonymisation and email summarisation
+        settings_container = get_cosmos_container("recall-settings")
+        anonymisation_enabled = False
+        emailsummarisation_enabled = True  # Enable by default for post-meeting emails
+
+        try:
+            user_settings = settings_container.read_item(
+                item=primary_user_id,
+                partition_key=primary_user_id
+            )
+            settings = user_settings.get("settings", {})
+            anonymisation_enabled = settings.get("anonymisation", False)
+
+            # Check if post-meeting emails are enabled
+            post_meeting_settings = settings.get("post_meeting_emails", {})
+            emailsummarisation_enabled = post_meeting_settings.get("enabled", True)
+
+            logger.info(f"[AI-EXTRACTION] User settings: anonymisation={anonymisation_enabled}, email_summarisation={emailsummarisation_enabled}")
+        except Exception as e:
+            logger.info(f"[AI-EXTRACTION] No user settings found, using defaults: {e}")
+
         # Run the full Agent Builder workflow ONCE
         logger.info(f"[AI-EXTRACTION] Invoking Agent Builder workflow for bot {bot_id}")
         extraction_results = await ai_service.extract_from_meeting(
@@ -103,8 +124,8 @@ async def main(msg: func.ServiceBusMessage):
             meeting_id=primary_meeting_id,
             semantic_input=semantic_input,
             participants=semantic_input.get("participants", []),
-            anonymisation=False,  # TODO: Get from user settings
-            emailsummarisation=False  # TODO: Get from user settings
+            anonymisation=anonymisation_enabled,
+            emailsummarisation=emailsummarisation_enabled
         )
         
         logger.info(f"[AI-EXTRACTION] Agent Builder workflow completed for bot {bot_id}")
@@ -187,6 +208,42 @@ async def main(msg: func.ServiceBusMessage):
                 logger.info(f"[AI-EXTRACTION] Sending {len(all_user_tokenisation_messages)} total tokenisation messages for {len(user_contexts)} user(s)")
                 ai_service.send_tokenisation_messages(all_user_tokenisation_messages)
         
+        # Send post-meeting emails if email summary was generated
+        email_summary = extraction_results.get("email_summary")
+        if email_summary and emailsummarisation_enabled:
+            try:
+                from shared.email_helpers import send_post_meeting_emails
+
+                # Get meeting title
+                meeting_title = "Your Meeting"
+                try:
+                    primary_meeting = meetings_container.read_item(
+                        item=primary_meeting_id,
+                        partition_key=primary_meeting_id
+                    )
+                    meeting_title = primary_meeting.get("meeting_title", "Your Meeting")
+                except:
+                    pass
+
+                # Send emails to all participants
+                participants = semantic_input.get("participants", [])
+                logger.info(f"[AI-EXTRACTION] Sending post-meeting emails to {len(participants)} participant(s)")
+
+                await send_post_meeting_emails(
+                    meeting_id=primary_meeting_id,
+                    participants=participants,
+                    email_summary=email_summary,
+                    meeting_title=meeting_title
+                )
+
+                logger.info(f"[AI-EXTRACTION] Post-meeting emails processed for bot {bot_id}")
+
+            except Exception as e:
+                logger.error(f"[AI-EXTRACTION] Failed to send post-meeting emails: {e}", exc_info=True)
+                # Don't fail the whole extraction if email sending fails
+        else:
+            logger.info(f"[AI-EXTRACTION] Skipping post-meeting emails (email_summary={bool(email_summary)}, enabled={emailsummarisation_enabled})")
+
         log_structured(
             correlation_id=bot_id,
             event_type="ai_extraction_completed",
@@ -196,10 +253,12 @@ async def main(msg: func.ServiceBusMessage):
                 "template_name": "Agent Builder Workflow",
                 "agent_code": extraction_results.get("agent_code"),
                 "participant_count": extraction_results.get("participant_count"),
-                "tokenisation_messages_per_user": len(base_tokenisation_messages)
+                "tokenisation_messages_per_user": len(base_tokenisation_messages),
+                "email_summary_generated": bool(email_summary),
+                "emails_sent": emailsummarisation_enabled and bool(email_summary)
             }
         )
-        
+
         logger.info(f"[AI-EXTRACTION] Completed for bot {bot_id}: {len(user_contexts)} user(s), {len(base_tokenisation_messages)} tokenisation msg(s) each")
         
     except Exception as e:

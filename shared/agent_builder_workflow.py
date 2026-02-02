@@ -4,6 +4,7 @@ from openai.types.shared.reasoning import Reasoning
 from datetime import datetime, timezone
 import uuid
 import logging
+import json
 
 logger = logging.getLogger(__name__)
 
@@ -757,15 +758,51 @@ async def run_workflow(workflow_input: WorkflowInput):
     usage = extract_usage_from_response(recommendations_result)
     tokenisation_messages.append(
         create_tokenisation_message(
-            state["user_id"], 
-            state["client_id"], 
+            state["user_id"],
+            state["client_id"],
             state["meeting_id"],
             "gpt-5-mini-2025-08-07",
             "follow_up_recommendations_agent",
             usage
         )
     )
-    
+
+    # Run email summary writer if emailsummarisation is enabled
+    email_summary_json = None
+    if state["emailsummarisation"]:
+        # Prepare analysis JSON for email writer
+        analysis_json = json.dumps({
+            "summary": state["summary_json"],
+            "actions": state["action_items_json"],
+            "decisions": state["decisions_json"],
+            "risks": state["risks_json"],
+            "metadata": state["metadata_json"],
+            "recommendations": state["recommendations_json"]
+        })
+
+        email_summary_result = await Runner.run(
+            email_summary_writer,
+            input=[{
+                "role": "user",
+                "content": [{"type": "input_text", "text": f"Analysis JSON:\n\n{analysis_json}"}]
+            }],
+            run_config=RunConfig(trace_metadata={"__trace_source__": "agent-builder"})
+        )
+        email_summary_json = email_summary_result.final_output.model_dump()
+
+        # Track tokenisation
+        usage = extract_usage_from_response(email_summary_result)
+        tokenisation_messages.append(
+            create_tokenisation_message(
+                state["user_id"],
+                state["client_id"],
+                state["meeting_id"],
+                "gpt-5-mini-2025-08-07",
+                "email_summary_writer",
+                usage
+            )
+        )
+
     return {
       "summary": state["summary_json"],
       "actions": state["action_items_json"],
@@ -774,6 +811,7 @@ async def run_workflow(workflow_input: WorkflowInput):
       "sentiment": state["sentiment_json"],
       "meta_data": state["metadata_json"],
       "recommendations": state["recommendations_json"],
+      "email_summary": email_summary_json,
       "agent_code": 200,
       "participant_count": state["participant_count"],
       "tokenisation_messages": tokenisation_messages
