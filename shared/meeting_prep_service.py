@@ -42,7 +42,8 @@ class MeetingPrepService:
         previous_meetings = await self._find_similar_meetings(
             participants,
             exclude_meeting_id=meeting_id,
-            limit=5
+            limit=5,
+            user_id=user_id
         )
         logger.info(f"[MEETING-PREP] Found {len(previous_meetings)} similar previous meetings")
 
