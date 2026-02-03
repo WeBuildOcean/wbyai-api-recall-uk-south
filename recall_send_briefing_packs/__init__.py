@@ -36,10 +36,11 @@ async def main(timer: func.TimerRequest) -> None:
     meetings_container = get_cosmos_container("recall-meetings")
 
     # Query for upcoming meetings in the window
+    # Include both 'scheduled' and 'pending' status (pending = bot not yet scheduled)
     query = f"""
     SELECT *
     FROM c
-    WHERE c.status = 'scheduled'
+    WHERE (c.status = 'scheduled' OR c.status = 'pending')
     AND c.scheduled_start >= '{window_start.isoformat()}'
     AND c.scheduled_start <= '{window_end.isoformat()}'
     """
