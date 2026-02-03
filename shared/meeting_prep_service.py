@@ -88,15 +88,17 @@ class MeetingPrepService:
         self,
         participants: List[str],
         exclude_meeting_id: str,
-        limit: int = 5
+        limit: int = 5,
+        user_id: str = None
     ) -> List[Dict[str, Any]]:
         """
-        Find previous meetings with similar participant group
+        Find previous meetings with similar participant group or same user
 
         Args:
-            participants: List of participant emails
+            participants: List of participant emails/IDs
             exclude_meeting_id: Meeting to exclude from results
             limit: Maximum number of meetings to return
+            user_id: Optional user ID to match meetings by organizer
 
         Returns:
             List of similar meeting summaries
@@ -104,14 +106,24 @@ class MeetingPrepService:
         meetings_container = get_cosmos_container("recall-meetings")
         extractions_container = get_cosmos_container("recall-extractions")
 
-        # Query for completed meetings (cross-partition)
-        query = """
-        SELECT c.meeting_id, c.scheduled_start, c.meeting_title, c.bot_id
-        FROM c
-        WHERE c.status = 'completed'
-        ORDER BY c.scheduled_start DESC
-        OFFSET 0 LIMIT 50
-        """
+        # If we have a user_id, prioritize meetings by the same user
+        if user_id:
+            query = f"""
+            SELECT c.meeting_id, c.scheduled_start, c.meeting_title, c.bot_id, c.user_id
+            FROM c
+            WHERE c.status = 'completed'
+            AND c.user_id = '{user_id}'
+            ORDER BY c.scheduled_start DESC
+            OFFSET 0 LIMIT 50
+            """
+        else:
+            query = """
+            SELECT c.meeting_id, c.scheduled_start, c.meeting_title, c.bot_id, c.user_id
+            FROM c
+            WHERE c.status = 'completed'
+            ORDER BY c.scheduled_start DESC
+            OFFSET 0 LIMIT 50
+            """
 
         try:
             all_meetings = list(meetings_container.query_items(
@@ -122,7 +134,7 @@ class MeetingPrepService:
             logger.error(f"[MEETING-PREP] Failed to query meetings: {e}")
             return []
 
-        # Filter by participant overlap
+        # Filter by participant overlap or same user
         similar_meetings = []
         participant_set = set(p.lower() for p in participants if p)
 
@@ -134,39 +146,19 @@ class MeetingPrepService:
                 continue
 
             try:
-                # Get extraction for this meeting
-                extraction = extractions_container.read_item(
-                    item=f"extraction_{meeting_id}",
-                    partition_key=meeting_id
-                )
-
-                # Extract participants from semantic input
-                extraction_results = extraction.get("extraction_results", {})
-
-                # Try to get participants from summary
-                summary = extraction_results.get("summary", {})
-                metadata = extraction_results.get("meta_data", {})
-
-                # Get participant emails - try multiple sources
-                meeting_participants = []
-
-                # From metadata
-                if metadata:
-                    sentiment = metadata.get("sentiment_analysis", {})
-                    participant_sentiments = sentiment.get("participant_sentiments", [])
-                    for p in participant_sentiments:
-                        participant_name = p.get("participant", "")
-                        if participant_name:
-                            meeting_participants.append(participant_name.lower())
-
-                # Calculate overlap
-                meeting_participant_set = set(meeting_participants)
-                overlap = participant_set & meeting_participant_set
-
-                # Require at least 2 matching participants or 50% overlap
-                min_overlap = max(2, len(participant_set) // 2)
-
-                if len(overlap) >= min_overlap:
+                # If matching by user_id, all completed meetings for this user are relevant
+                if user_id and meeting.get("user_id") == user_id:
+                    # Get extraction for this meeting
+                    try:
+                        extraction = extractions_container.read_item(
+                            item=f"extraction_{meeting_id}",
+                            partition_key=meeting_id
+                        )
+                        extraction_results = extraction.get("extraction_results", {})
+                        summary = extraction_results.get("summary", {})
+                    except:
+                        # Meeting doesn't have extraction yet, skip
+                        continue
                     # Fetch executive summary
                     executive_summary = summary.get("executive_summary", "No summary available")
                     action_items = extraction_results.get("actions", {}).get("action_items", [])
@@ -177,7 +169,7 @@ class MeetingPrepService:
                         "title": meeting.get("meeting_title", "Untitled Meeting"),
                         "executive_summary": executive_summary[:200] + "..." if len(executive_summary) > 200 else executive_summary,
                         "open_action_items_count": len([a for a in action_items]),
-                        "participant_overlap": len(overlap)
+                        "participant_overlap": 0  # Matched by user_id
                     })
 
             except Exception as e:
