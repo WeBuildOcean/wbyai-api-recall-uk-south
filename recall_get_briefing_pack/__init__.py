@@ -6,7 +6,9 @@ Retrieves briefing pack for a specific meeting
 import azure.functions as func
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 from shared.utils import get_cosmos_container
+from shared.meeting_prep_service import MeetingPrepService
 
 logger = logging.getLogger(__name__)
 
@@ -46,13 +48,105 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     try:
-        # Fetch briefing pack from recall-meeting-prep container
         prep_container = get_cosmos_container("recall-meeting-prep")
+        meetings_container = get_cosmos_container("recall-meetings")
 
-        prep_record = prep_container.read_item(
-            item=f"prep_{meeting_id}",
-            partition_key=meeting_id
-        )
+        # Try to fetch existing briefing pack
+        try:
+            prep_record = prep_container.read_item(
+                item=f"prep_{meeting_id}",
+                partition_key=meeting_id
+            )
+            logger.info(f"[GET-BRIEFING] Found existing briefing pack for {meeting_id}")
+        except:
+            # Briefing pack doesn't exist - generate it on-demand if meeting is within 0-48 hours
+            logger.info(f"[GET-BRIEFING] No existing briefing pack, checking if we should generate one")
+
+            # Fetch meeting details
+            try:
+                meeting = meetings_container.read_item(
+                    item=meeting_id,
+                    partition_key=meeting_id
+                )
+            except:
+                return func.HttpResponse(
+                    json.dumps({"error": "Meeting not found"}),
+                    mimetype="application/json",
+                    status_code=404
+                )
+
+            # Check if meeting is within 0-48 hours
+            scheduled_start = meeting.get("scheduled_start")
+            if not scheduled_start:
+                return func.HttpResponse(
+                    json.dumps({"error": "Meeting has no scheduled start time"}),
+                    mimetype="application/json",
+                    status_code=400
+                )
+
+            # Parse scheduled_start (handle both ISO string and datetime)
+            if isinstance(scheduled_start, str):
+                scheduled_start_dt = datetime.fromisoformat(scheduled_start.replace('Z', '+00:00'))
+            else:
+                scheduled_start_dt = scheduled_start
+
+            now = datetime.now(timezone.utc)
+            hours_until_meeting = (scheduled_start_dt - now).total_seconds() / 3600
+
+            # Only generate if meeting is 0-48 hours away
+            if hours_until_meeting < 0:
+                return func.HttpResponse(
+                    json.dumps({"error": "Meeting has already passed"}),
+                    mimetype="application/json",
+                    status_code=400
+                )
+
+            if hours_until_meeting > 48:
+                return func.HttpResponse(
+                    json.dumps({
+                        "error": "Briefing pack not ready yet",
+                        "message": f"Briefing pack will be available 48 hours before the meeting (in {hours_until_meeting - 48:.1f} hours)"
+                    }),
+                    mimetype="application/json",
+                    status_code=404
+                )
+
+            # Generate briefing pack on-demand
+            logger.info(f"[GET-BRIEFING] Generating briefing pack on-demand for {meeting_id} ({hours_until_meeting:.1f} hours until meeting)")
+
+            prep_service = MeetingPrepService()
+
+            # Get participants (default to meeting owner if not available)
+            participants = meeting.get("participants", [meeting.get("user_id")])
+
+            # Generate briefing pack
+            briefing_content = await prep_service.generate_briefing_pack(
+                meeting_id=meeting_id,
+                user_id=meeting.get("user_id"),
+                participants=participants,
+                scheduled_start=scheduled_start_dt
+            )
+
+            # Store the generated briefing pack
+            prep_record = {
+                "id": f"prep_{meeting_id}",
+                "meeting_id": meeting_id,
+                "user_id": meeting.get("user_id"),
+                "client_id": meeting.get("client_id", "default"),
+                "scheduled_start": scheduled_start,
+                "participants": participants,
+                "briefing_pack": {
+                    "generated_at": datetime.utcnow().isoformat(),
+                    "sent_at": None,  # Not sent via email, generated on-demand
+                    "delivery_status": "on_demand",
+                    "content": briefing_content.dict() if hasattr(briefing_content, 'dict') else briefing_content
+                },
+                "created_at": datetime.utcnow().isoformat(),
+                "updated_at": datetime.utcnow().isoformat()
+            }
+
+            prep_container.upsert_item(prep_record)
+            logger.info(f"[GET-BRIEFING] Stored generated briefing pack for {meeting_id}")
 
         # Verify user has access to this briefing
         if prep_record.get("user_id") != user_id:
