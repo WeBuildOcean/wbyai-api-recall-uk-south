@@ -99,7 +99,7 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
                 "client_id": oauth_client_id,
                 "redirect_uri": redirect_uri,
                 "response_type": "code",
-                "scope": "Calendars.Read offline_access",
+                "scope": "Calendars.Read Mail.Read offline_access",
                 "state": state
             }
             auth_url = f"https://login.microsoftonline.com/common/oauth2/v2.0/authorize?{urlencode(auth_params)}"

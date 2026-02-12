@@ -6,12 +6,29 @@ Generates comprehensive briefing packs for upcoming meetings
 import logging
 import json
 import os
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime, timezone, timedelta
 from shared.utils import get_cosmos_container
 from shared.models import BriefingPackContent
 
 logger = logging.getLogger(__name__)
+
+
+def _match_status_to_item(
+    item: Dict[str, Any],
+    statuses: List[Dict[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    """Match a stored completion status to an action item by task + assignee."""
+    task = item.get("task", "").strip().lower()
+    assignee = item.get("assignee", "").strip().lower()
+
+    for status in statuses:
+        stored_task = status.get("action_item_task", "").strip().lower()
+        stored_assignee = status.get("action_item_assignee", "").strip().lower()
+        if stored_task == task and stored_assignee == assignee:
+            return status
+
+    return None
 
 
 class MeetingPrepService:
@@ -47,11 +64,16 @@ class MeetingPrepService:
         )
         logger.info(f"[MEETING-PREP] Found {len(previous_meetings)} similar previous meetings")
 
-        # 2. Aggregate open action items from previous meetings
-        open_action_items = await self._aggregate_open_action_items(
-            previous_meetings
+        # 2. Aggregate action items and cross-reference with email intelligence
+        open_action_items, completed_action_items, email_intel_summary = (
+            await self._aggregate_action_items_with_intelligence(
+                previous_meetings, user_id
+            )
         )
-        logger.info(f"[MEETING-PREP] Aggregated {len(open_action_items)} open action items")
+        logger.info(
+            f"[MEETING-PREP] Action items: {len(open_action_items)} open, "
+            f"{len(completed_action_items)} completed"
+        )
 
         # 3. Extract pending decisions
         pending_decisions = await self._extract_pending_decisions(
@@ -59,11 +81,12 @@ class MeetingPrepService:
         )
         logger.info(f"[MEETING-PREP] Found {len(pending_decisions)} pending decisions")
 
-        # 4. Generate AI-powered agenda suggestions
+        # 4. Generate AI-powered agenda suggestions (skip completed items)
         suggested_agenda = await self._generate_suggested_agenda(
             previous_meetings,
             open_action_items,
-            pending_decisions
+            pending_decisions,
+            completed_action_items
         )
         logger.info(f"[MEETING-PREP] Generated {len(suggested_agenda)} agenda items")
 
@@ -76,9 +99,11 @@ class MeetingPrepService:
         briefing_content = BriefingPackContent(
             previous_meetings=previous_meetings,
             open_action_items=open_action_items,
+            completed_action_items=completed_action_items,
             pending_decisions=pending_decisions,
             suggested_agenda=suggested_agenda,
-            smart_scheduling_suggestions=smart_scheduling
+            smart_scheduling_suggestions=smart_scheduling,
+            email_intelligence_summary=email_intel_summary
         )
 
         logger.info(f"[MEETING-PREP] Briefing pack generated successfully for meeting {meeting_id}")
@@ -185,22 +210,25 @@ class MeetingPrepService:
 
         return similar_meetings[:limit]
 
-    async def _aggregate_open_action_items(
+    async def _aggregate_action_items_with_intelligence(
         self,
-        previous_meetings: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
+        previous_meetings: List[Dict[str, Any]],
+        user_id: str
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """
-        Aggregate unresolved action items from previous meetings
+        Aggregate action items from previous meetings and cross-reference
+        with email intelligence completion statuses.
 
         Args:
             previous_meetings: List of previous meeting summaries
+            user_id: User's email address for checking intelligence settings
 
         Returns:
-            List of open action items with metadata
+            Tuple of (open_items, completed_items, intelligence_summary)
         """
         extractions_container = get_cosmos_container("recall-extractions")
 
-        open_items = []
+        all_items = []
 
         for meeting in previous_meetings:
             meeting_id = meeting.get("meeting_id")
@@ -211,23 +239,28 @@ class MeetingPrepService:
                     partition_key=meeting_id
                 )
 
-                action_items = extraction.get("extraction_results", {}).get("actions", {}).get("action_items", [])
+                action_items = (
+                    extraction
+                    .get("extraction_results", {})
+                    .get("actions", {})
+                    .get("action_items", [])
+                )
 
                 for item in action_items:
-                    # Determine status based on due date
                     due_date_str = item.get("due_date")
                     status = "open"
 
                     if due_date_str:
                         try:
-                            # Parse due date
-                            due_date = datetime.fromisoformat(due_date_str.replace("Z", "+00:00"))
+                            due_date = datetime.fromisoformat(
+                                due_date_str.replace("Z", "+00:00")
+                            )
                             if due_date < datetime.now(timezone.utc):
                                 status = "overdue"
-                        except:
+                        except Exception:
                             pass
 
-                    open_items.append({
+                    all_items.append({
                         "task": item.get("task", ""),
                         "assignee": item.get("assignee", "Unassigned"),
                         "due_date": due_date_str,
@@ -239,10 +272,74 @@ class MeetingPrepService:
                     })
 
             except Exception as e:
-                logger.debug(f"[MEETING-PREP] Could not extract action items from meeting {meeting_id}: {e}")
+                logger.debug(
+                    f"[MEETING-PREP] Could not extract action items "
+                    f"from meeting {meeting_id}: {e}"
+                )
                 continue
 
-        # Sort by priority (high first) then by due date
+        # Cross-reference with email intelligence statuses
+        open_items = []
+        completed_items = []
+        intel_summary = None
+
+        # Collect statuses from all referenced meetings
+        meeting_ids = {item.get("from_meeting_id") for item in all_items}
+        all_statuses = []
+
+        try:
+            status_container = get_cosmos_container("recall-action-item-status")
+            for mid in meeting_ids:
+                if not mid:
+                    continue
+                try:
+                    statuses = list(status_container.query_items(
+                        query="SELECT * FROM c WHERE c.meeting_id = @mid",
+                        parameters=[{"name": "@mid", "value": mid}],
+                        enable_cross_partition_query=True
+                    ))
+                    all_statuses.extend(statuses)
+                except Exception:
+                    continue
+        except Exception as e:
+            logger.debug(f"[MEETING-PREP] Could not read action item statuses: {e}")
+
+        # Classify items based on intelligence data
+        for item in all_items:
+            matched_status = _match_status_to_item(item, all_statuses)
+
+            if matched_status and matched_status.get("status") == "completed":
+                completed_items.append({
+                    **item,
+                    "status": "completed",
+                    "confidence": matched_status.get("confidence", 0),
+                    "evidence_summary": matched_status.get("evidence_summary", ""),
+                    "evidence_email_subject": matched_status.get("evidence_email_subject"),
+                    "evidence_date": matched_status.get("evidence_date"),
+                })
+            elif matched_status and matched_status.get("status") == "in_progress":
+                open_items.append({
+                    **item,
+                    "status": "in_progress",
+                    "evidence_summary": matched_status.get("evidence_summary", ""),
+                })
+            else:
+                open_items.append(item)
+
+        # Build intelligence summary if we had any statuses
+        if all_statuses:
+            last_scan = max(
+                (s.get("last_scanned_at", "") for s in all_statuses),
+                default=None
+            )
+            intel_summary = {
+                "items_scanned": len(all_statuses),
+                "completed_detected": len(completed_items),
+                "last_scanned_at": last_scan,
+                "source": "email_intelligence"
+            }
+
+        # Sort open items by priority then due date
         def sort_key(item):
             priority_order = {"high": 0, "medium": 1, "low": 2}
             priority = priority_order.get(item.get("priority", "medium"), 1)
@@ -251,8 +348,7 @@ class MeetingPrepService:
 
         open_items.sort(key=sort_key)
 
-        # Limit to top 10 most important items
-        return open_items[:10]
+        return open_items[:10], completed_items[:10], intel_summary
 
     async def _extract_pending_decisions(
         self,
@@ -314,7 +410,8 @@ class MeetingPrepService:
         self,
         previous_meetings: List[Dict[str, Any]],
         open_action_items: List[Dict[str, Any]],
-        pending_decisions: List[Dict[str, Any]]
+        pending_decisions: List[Dict[str, Any]],
+        completed_action_items: Optional[List[Dict[str, Any]]] = None
     ) -> List[str]:
         """
         Use AI to generate suggested agenda based on context
@@ -323,6 +420,7 @@ class MeetingPrepService:
             previous_meetings: List of previous meeting summaries
             open_action_items: Open action items requiring follow-up
             pending_decisions: Pending decisions
+            completed_action_items: Items completed since last meeting (skip these)
 
         Returns:
             List of suggested agenda items
@@ -352,11 +450,17 @@ class MeetingPrepService:
                 for m in recent_meetings:
                     context_parts.append(f"- {m.get('title', 'Untitled')} ({m.get('date', '')}): {m.get('executive_summary', '')[:100]}")
 
+            if completed_action_items:
+                context_parts.append("\nCompleted since last meeting (do NOT include in agenda):")
+                for item in completed_action_items[:5]:
+                    context_parts.append(f"- {item.get('task', '')} (Done: {item.get('evidence_summary', '')})")
+
             if open_action_items:
                 top_items = open_action_items[:5]
-                context_parts.append("\nOpen action items:")
+                context_parts.append("\nStill outstanding action items (focus agenda on these):")
                 for item in top_items:
-                    context_parts.append(f"- {item.get('task', '')} (Assigned to: {item.get('assignee', 'Unassigned')})")
+                    status_label = "OVERDUE" if item.get("status") == "overdue" else "open"
+                    context_parts.append(f"- [{status_label}] {item.get('task', '')} (Assigned to: {item.get('assignee', 'Unassigned')})")
 
             if pending_decisions:
                 context_parts.append("\nPending decisions:")
@@ -373,7 +477,7 @@ class MeetingPrepService:
 {context}
 
 Generate 3-5 concise, actionable agenda items that address:
-1. Status updates on open action items
+1. Status updates on OPEN action items only (skip completed ones)
 2. Resolution of pending decisions
 3. Follow-up on unresolved topics
 

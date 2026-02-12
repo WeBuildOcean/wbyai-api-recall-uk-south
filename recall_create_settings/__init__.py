@@ -49,6 +49,14 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
                 mimetype="application/json"
             )
         
+        # Ensure email_intelligence defaults exist
+        if "email_intelligence" not in settings:
+            settings["email_intelligence"] = {
+                "enabled": False,
+                "scan_frequency_hours": 12,
+                "mail_read_consented": False
+            }
+
         # Create settings document
         settings_doc = {
             "id": user_id,

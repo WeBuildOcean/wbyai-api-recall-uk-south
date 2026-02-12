@@ -118,6 +118,16 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
                 mimetype="text/html"
             )
         
+        # Store Graph API refresh token for email intelligence (Mail.Read scope)
+        if provider == "microsoft_outlook" and refresh_token:
+            try:
+                from shared.email_reader_service import EmailReaderService
+                email_reader = EmailReaderService()
+                await email_reader.store_graph_refresh_token(user_id, refresh_token)
+                logger.info(f"Stored Graph refresh token for email intelligence: {user_id}")
+            except Exception as e:
+                logger.warning(f"Failed to store Graph refresh token for {user_id}: {e}")
+
         # Create Recall calendar integration using our app credentials + user's refresh token
         recall_calendar_payload = {
             "oauth_client_id": oauth_client_id,

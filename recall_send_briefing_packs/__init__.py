@@ -135,6 +135,20 @@ async def main(timer: func.TimerRequest) -> None:
                 error_count += 1
                 continue
 
+            # Trigger fresh email scan if user has email intelligence enabled and scan is stale
+            try:
+                email_intel_settings = settings.get("email_intelligence", {})
+                if (
+                    email_intel_settings.get("enabled")
+                    and email_intel_settings.get("mail_read_consented")
+                ):
+                    from shared.action_item_status_service import ActionItemStatusService
+                    status_service = ActionItemStatusService()
+                    await status_service.bulk_scan_for_user(user_id)
+                    logger.info(f"[BRIEFING-TIMER] Email intelligence scan completed for {user_id}")
+            except Exception as scan_err:
+                logger.warning(f"[BRIEFING-TIMER] Email scan failed for {user_id}: {scan_err}")
+
             # Generate briefing pack
             logger.info(f"[BRIEFING-TIMER] Generating briefing pack for {meeting_id}")
 

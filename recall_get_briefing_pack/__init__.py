@@ -169,12 +169,17 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
                 status_code=404
             )
 
+        # Extract completed action items and intelligence summary from content
+        briefing_content = briefing_pack.get("content", {})
+
         # Return briefing pack content
         response_data = {
             "meeting_id": meeting_id,
             "scheduled_start": prep_record.get("scheduled_start"),
             "participants": prep_record.get("participants", []),
-            "briefing_pack": briefing_pack.get("content", {}),
+            "briefing_pack": briefing_content,
+            "completed_action_items": briefing_content.get("completed_action_items", []),
+            "email_intelligence_summary": briefing_content.get("email_intelligence_summary"),
             "generated_at": briefing_pack.get("generated_at"),
             "sent_at": briefing_pack.get("sent_at"),
             "delivery_status": briefing_pack.get("delivery_status")

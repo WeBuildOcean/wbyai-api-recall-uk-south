@@ -124,13 +124,42 @@ class BotConfig(BaseModel):
     )
 
 
+class ActionItemStatusRecord(BaseModel):
+    """Action item completion status from email intelligence scanning"""
+    id: str
+    meeting_id: str  # Partition key
+    user_id: str
+    action_item_task: str
+    action_item_assignee: str
+    status: str  # completed, in_progress, open, overdue
+    confidence: float
+    evidence_summary: Optional[str] = None
+    evidence_email_subject: Optional[str] = None
+    evidence_date: Optional[str] = None
+    last_scanned_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+    class Config:
+        populate_by_name = True
+
+
+class EmailIntelligenceSettings(BaseModel):
+    """Email intelligence opt-in settings for action item completion detection"""
+    enabled: bool = False
+    scan_frequency_hours: int = 12
+    mail_read_consented: bool = False
+
+
 class BriefingPackContent(BaseModel):
     """Briefing pack content for pre-meeting preparation"""
     previous_meetings: List[Dict[str, Any]] = Field(default_factory=list)
     open_action_items: List[Dict[str, Any]] = Field(default_factory=list)
+    completed_action_items: List[Dict[str, Any]] = Field(default_factory=list)
     pending_decisions: List[Dict[str, Any]] = Field(default_factory=list)
     suggested_agenda: List[str] = Field(default_factory=list)
     smart_scheduling_suggestions: Optional[Dict[str, Any]] = None
+    email_intelligence_summary: Optional[Dict[str, Any]] = None
 
 
 class MeetingPrepRecord(BaseModel):

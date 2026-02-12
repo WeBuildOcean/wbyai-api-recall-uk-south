@@ -340,49 +340,97 @@ class EmailService:
         briefing_content: Dict[str, Any]
     ) -> str:
         """Render briefing pack HTML email template"""
+        from html import escape
+
         previous_meetings = briefing_content.get("previous_meetings", [])
         open_action_items = briefing_content.get("open_action_items", [])
+        completed_action_items = briefing_content.get("completed_action_items", [])
         pending_decisions = briefing_content.get("pending_decisions", [])
         suggested_agenda = briefing_content.get("suggested_agenda", [])
 
         # Build previous meetings section
         prev_meetings_html = ""
         if previous_meetings:
-            prev_meetings_html = "<h3>📚 Previous Meetings with This Group</h3><ul>"
-            for meeting in previous_meetings[:3]:  # Show top 3
-                date = meeting.get("date", "")
-                title = meeting.get("title", "Untitled")
-                summary = meeting.get("executive_summary", "")[:150] + "..."
+            prev_meetings_html = "<h3>Previous Meetings with This Group</h3><ul>"
+            for meeting in previous_meetings[:3]:
+                date = escape(str(meeting.get("date", "")))
+                title = escape(str(meeting.get("title", "Untitled")))
+                summary = escape(str(meeting.get("executive_summary", ""))[:150]) + "..."
                 prev_meetings_html += f"<li><strong>{title}</strong> ({date})<br/><small>{summary}</small></li>"
             prev_meetings_html += "</ul>"
 
-        # Build action items section
+        # Build completed action items section (email intelligence)
+        completed_html = ""
+        if completed_action_items:
+            completed_html = '<h3 style="color: #16a34a;">Done Since Last Meeting</h3><ul style="list-style: none; padding-left: 0;">'
+            for item in completed_action_items[:5]:
+                task = escape(str(item.get("task", "")))
+                assignee = escape(str(item.get("assignee", "Unassigned")))
+                evidence = escape(str(item.get("evidence_summary", "")))
+                confidence = item.get("confidence", 0)
+                confidence_label = "High" if confidence >= 0.8 else "Medium"
+
+                completed_html += (
+                    f'<li style="margin-bottom: 12px; padding: 8px; background-color: #f0fdf4; '
+                    f'border-left: 3px solid #16a34a; border-radius: 4px;">'
+                    f'<span style="text-decoration: line-through; color: #6b7280;">{task}</span> '
+                    f'<span style="color: #16a34a; font-weight: bold;">[DONE]</span><br/>'
+                    f'<small style="color: #4b5563;">Assigned to: {assignee} | '
+                    f'Confidence: {confidence_label}</small><br/>'
+                    f'<small style="color: #059669;">Evidence: {evidence}</small>'
+                    f'</li>'
+                )
+            completed_html += "</ul>"
+
+        # Build open action items section
         action_items_html = ""
         if open_action_items:
-            action_items_html = "<h3>✅ Open Action Items</h3><ul>"
-            for item in open_action_items[:5]:  # Show top 5
-                task = item.get("task", "")
-                assignee = item.get("assignee", "Unassigned")
+            action_items_html = '<h3>Still Outstanding</h3><ul style="list-style: none; padding-left: 0;">'
+            for item in open_action_items[:5]:
+                task = escape(str(item.get("task", "")))
+                assignee = escape(str(item.get("assignee", "Unassigned")))
                 status = item.get("status", "open")
-                status_emoji = "⚠️" if status == "overdue" else "📌"
-                action_items_html += f"<li>{status_emoji} <strong>{task}</strong> (Assigned to: {assignee})</li>"
+
+                if status == "overdue":
+                    style = 'color: #dc2626; font-weight: bold;'
+                    label = '[OVERDUE]'
+                elif status == "in_progress":
+                    style = 'color: #d97706;'
+                    label = '[IN PROGRESS]'
+                else:
+                    style = 'color: #333;'
+                    label = ''
+
+                evidence_html = ""
+                if item.get("evidence_summary"):
+                    evidence_html = f'<br/><small style="color: #6b7280;">Note: {escape(str(item["evidence_summary"]))}</small>'
+
+                action_items_html += (
+                    f'<li style="margin-bottom: 10px; padding: 8px; '
+                    f'border-left: 3px solid {"#dc2626" if status == "overdue" else "#e5e7eb"}; '
+                    f'border-radius: 4px;">'
+                    f'<span style="{style}">{task} {label}</span><br/>'
+                    f'<small style="color: #4b5563;">Assigned to: {assignee}</small>'
+                    f'{evidence_html}'
+                    f'</li>'
+                )
             action_items_html += "</ul>"
 
         # Build decisions section
         decisions_html = ""
         if pending_decisions:
-            decisions_html = "<h3>🤔 Pending Decisions</h3><ul>"
-            for decision in pending_decisions[:3]:  # Show top 3
-                text = decision.get("decision", "")
+            decisions_html = "<h3>Pending Decisions</h3><ul>"
+            for decision in pending_decisions[:3]:
+                text = escape(str(decision.get("decision", "")))
                 decisions_html += f"<li>{text}</li>"
             decisions_html += "</ul>"
 
         # Build agenda section
         agenda_html = ""
         if suggested_agenda:
-            agenda_html = "<h3>📋 Suggested Agenda</h3><ol>"
+            agenda_html = "<h3>Suggested Agenda</h3><ol>"
             for item in suggested_agenda:
-                agenda_html += f"<li>{item}</li>"
+                agenda_html += f"<li>{escape(str(item))}</li>"
             agenda_html += "</ol>"
 
         html = f"""
@@ -401,11 +449,12 @@ class EmailService:
         </head>
         <body>
             <div class="container">
-                <h2>📋 Meeting Briefing Pack</h2>
-                <p>Hi {recipient_name},</p>
-                <p>Your meeting <strong>"{meeting_title}"</strong> is coming up in 24 hours. Here's your preparation briefing:</p>
+                <h2>Meeting Briefing Pack</h2>
+                <p>Hi {escape(recipient_name)},</p>
+                <p>Your meeting <strong>"{escape(meeting_title)}"</strong> is coming up in 24 hours. Here's your preparation briefing:</p>
 
                 {prev_meetings_html}
+                {completed_html}
                 {action_items_html}
                 {decisions_html}
                 {agenda_html}
@@ -429,14 +478,14 @@ class EmailService:
     ) -> str:
         """Render briefing pack plain text email"""
         lines = [
-            f"Meeting Briefing Pack",
-            f"=" * 50,
-            f"",
+            "Meeting Briefing Pack",
+            "=" * 50,
+            "",
             f"Hi {recipient_name},",
-            f"",
-            f"Your meeting \"{meeting_title}\" is coming up in 24 hours.",
-            f"Here's your preparation briefing:",
-            f""
+            "",
+            f'Your meeting "{meeting_title}" is coming up in 24 hours.',
+            "Here's your preparation briefing:",
+            ""
         ]
 
         # Previous meetings
@@ -449,14 +498,29 @@ class EmailService:
                 lines.append(f"- {title} ({date})")
             lines.append("")
 
-        # Action items
+        # Completed action items (email intelligence)
+        completed_action_items = briefing_content.get("completed_action_items", [])
+        if completed_action_items:
+            lines.append("DONE SINCE LAST MEETING:")
+            for item in completed_action_items[:5]:
+                task = item.get("task", "")
+                assignee = item.get("assignee", "Unassigned")
+                evidence = item.get("evidence_summary", "")
+                lines.append(f"  [DONE] {task} (Assigned to: {assignee})")
+                if evidence:
+                    lines.append(f"         Evidence: {evidence}")
+            lines.append("")
+
+        # Open action items
         open_action_items = briefing_content.get("open_action_items", [])
         if open_action_items:
-            lines.append("OPEN ACTION ITEMS:")
+            lines.append("STILL OUTSTANDING:")
             for item in open_action_items[:5]:
                 task = item.get("task", "")
                 assignee = item.get("assignee", "Unassigned")
-                lines.append(f"- {task} (Assigned to: {assignee})")
+                status = item.get("status", "open")
+                prefix = "[OVERDUE]" if status == "overdue" else "[IN PROGRESS]" if status == "in_progress" else "-"
+                lines.append(f"  {prefix} {task} (Assigned to: {assignee})")
             lines.append("")
 
         # Pending decisions
