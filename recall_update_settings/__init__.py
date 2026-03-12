@@ -55,7 +55,7 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
         # Get settings container
         settings_container = get_cosmos_container("recall-settings")
         
-        # Get existing settings
+        # Get existing settings or create new document if none exist
         try:
             existing_doc = settings_container.read_item(
                 item=user_id,
@@ -63,12 +63,22 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
             )
         except Exception as e:
             if "NotFound" in str(e):
-                return func.HttpResponse(
-                    json.dumps({"error": f"Settings not found for user {user_id}. Use POST to create."}),
-                    status_code=404,
-                    mimetype="application/json"
-                )
-            raise
+                logger.info(f"No settings found for user {user_id}, creating new settings document")
+                existing_doc = {
+                    "id": user_id,
+                    "user_id": user_id,
+                    "client_id": req_body.get("client_id", "default"),
+                    "settings": {
+                        "email_intelligence": {
+                            "enabled": False,
+                            "scan_frequency_hours": 12,
+                            "mail_read_consented": False
+                        }
+                    },
+                    "created_at": datetime.utcnow().isoformat()
+                }
+            else:
+                raise
         
         # Deep merge settings
         if "settings" in req_body:

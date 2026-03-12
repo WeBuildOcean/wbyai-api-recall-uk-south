@@ -1,0 +1,1313 @@
+# Implementation Plan: Agentic Transcription Enhancement
+
+## Executive Summary
+
+Transform the transcription agent from a passive meeting recorder into an **intelligent, autonomous workflow orchestrator** that leverages meeting insights to drive actions, automations, and cross-departmental intelligence across the entire SPA platform.
+
+---
+
+## Requirements Restatement
+
+### Current State
+- Transcription agent captures meetings and extracts: summaries, key points, action items, decisions, risks, sentiment, and full transcripts
+- Output primarily serves as a "meeting memory refresh" for participants
+- Limited integration with other platform features
+- Manual review required to act on insights
+
+### Desired State
+- **Proactive Agent Actions**: Automatically trigger workflows, notifications, and tasks based on meeting content
+- **Cross-Department Intelligence**: Route insights to relevant departments (Sales, Marketing, Legal, Compliance, Research)
+- **Interactive Video Referencing**: Click-to-watch video segments for specific instructions/key moments
+- **Automated Follow-ups**: Email summaries, task creation, calendar scheduling, and preparation assistance
+- **Continuous Intelligence**: Track patterns, compliance issues, and strategic themes across meetings
+- **Predictive Assistance**: Anticipate needs for upcoming meetings based on historical data
+
+### Confirmed Features (In Scope)
+1. **Automated Email Summaries** - Post-meeting emails to participants with AI-generated insights
+2. **Video Timestamp Linking** - Click instructions/key points to view exact video segment showing actions (e.g., Azure function deployment steps)
+
+### New Ideas to Brainstorm & Implement
+- Reminders for incomplete action items
+- Meeting preparation automation
+- Complex multi-meeting intelligence
+- Satisfaction-driving features beyond basic transcription
+
+---
+
+## Innovative Agentic Enhancement Ideas
+
+### 🎯 TIER 1: HIGH-IMPACT, HIGH-SATISFACTION FEATURES
+
+#### 1. **Intelligent Action Item Orchestration**
+**Problem Solved**: Action items get lost, forgotten, or lack accountability
+
+**Features**:
+- **Auto-Task Creation**: Automatically create tasks in integrated project management tools (via Composio: Asana, Jira, Monday, ClickUp)
+- **Smart Assignment**: Use participant sentiment analysis + role detection to recommend assignees
+- **Contextual Reminders**: Send reminders with:
+  - Original meeting context (video clip of when task was assigned)
+  - Related decisions/dependencies from the same meeting
+  - Escalation path if overdue (notify manager mentioned in meeting)
+- **Progress Tracking Dashboard**: Unified view of all action items across meetings with:
+  - Status: Not Started, In Progress, Blocked, Completed
+  - Time-to-completion analytics
+  - Bottleneck identification (who's blocking what)
+- **Completion Verification**: When marked complete, ask assignee to confirm with deliverable or update
+
+**Technical Implementation**:
+- New API endpoints: `/recall/action-items/create`, `/recall/action-items/track`, `/recall/action-items/remind`
+- Database schema: `action_items` table with fields: id, meeting_id, task, assignee_email, due_date, priority, status, parent_decision_id, video_timestamp_start, video_timestamp_end, completion_proof
+- Integration with Composio for external task managers
+- Scheduled jobs: Daily reminder check, weekly summary digest
+
+**Satisfaction Impact**: ⭐⭐⭐⭐⭐ (Directly drives accountability and completion)
+
+---
+
+#### 2. **Meeting Preparation Agent**
+**Problem Solved**: Participants arrive unprepared, leading to unproductive meetings
+
+**Features**:
+- **Automated Briefing Packs**: 24 hours before meeting, generate and send:
+  - Previous meeting summaries with this group
+  - Open action items from previous meetings
+  - Decisions that are still pending follow-up
+  - Relevant context documents (from company knowledge base)
+  - Suggested agenda based on patterns
+- **Pre-Meeting Questionnaire**: Optional form asking participants:
+  - What outcomes do you want from this meeting?
+  - What blockers are you facing?
+  - What updates do you have on previous action items?
+  - AI aggregates responses into a live pre-meeting brief
+- **Smart Scheduling**: Analyze calendars and suggest optimal meeting times based on:
+  - Participant availability
+  - Time zone optimization
+  - Historical productivity patterns (avoid meeting fatigue times)
+  - Required preparation time
+- **Context-Aware Agendas**: Auto-generate agenda items from:
+  - Unresolved issues from previous meetings
+  - Approaching deadlines
+  - Strategic goals mentioned in executive meetings
+
+**Technical Implementation**:
+- New API endpoints: `/recall/prep/briefing/{meeting_id}`, `/recall/prep/questionnaire/{meeting_id}`, `/recall/prep/agenda-suggest`
+- Email automation service integration (SendGrid/Resend)
+- Calendar API integration (Google Calendar, Outlook) to fetch upcoming meetings
+- Historical meeting analysis queries
+- Database schema: `meeting_prep` table with fields: meeting_id, briefing_sent_at, questionnaire_responses, suggested_agenda, participants_prepared
+
+**Satisfaction Impact**: ⭐⭐⭐⭐⭐ (Transforms meeting culture, reduces wasted time)
+
+---
+
+#### 3. **Video Timestamp Intelligence (Enhanced)**
+**Problem Solved**: Finding specific moments in long meetings is tedious; instructions are hard to follow from text alone
+
+**Features**:
+- **Clickable Instruction Cards**: Each key point/action item/decision becomes a card with:
+  - Text summary
+  - Speaker who mentioned it
+  - 🎥 "Watch this moment" button → opens video at exact timestamp
+  - 📋 "Copy transcript snippet" for sharing
+  - 🔗 "Share link" to this specific moment
+- **Tutorial Extraction**: AI identifies instructional segments (e.g., "Here's how to deploy to Azure...") and creates:
+  - Step-by-step guide with screenshots (if screen sharing detected)
+  - Video clips for each step
+  - Command/code snippets automatically extracted
+  - "Create Tutorial" button to save as reusable knowledge base article
+- **Visual Search**: Search meeting by keyword → returns relevant video segments
+- **Highlight Reels**: Auto-generate "Best of" clips:
+  - All decisions made
+  - All action items assigned
+  - All risks identified
+  - All moments of high energy/engagement (sentiment-based)
+- **Speaker-Specific Views**: Filter video to show only segments where specific participant spoke
+- **Interactive Transcripts**: Scroll through transcript, click any sentence to jump to that video moment
+
+**Technical Implementation**:
+- Video storage: Azure Media Services or similar
+- Timestamp mapping: Align transcript `timestamp_start`/`timestamp_end` with video player controls
+- Video player: React Video Player with programmatic seek controls
+- API endpoints: `/recall/video/{meeting_id}/segment?start=123&end=456`, `/recall/video/search?meeting_id=X&query=deploy`
+- Database schema: `video_segments` table with fields: meeting_id, segment_type (instruction|decision|action|risk), start_timestamp, end_timestamp, transcript_text, keywords, thumbnail_url
+- Screenshot extraction: Use Azure Video Indexer or similar to generate thumbnails at key timestamps
+
+**Satisfaction Impact**: ⭐⭐⭐⭐⭐ (Game-changing for onboarding, training, knowledge retention)
+
+---
+
+#### 4. **Decision & Compliance Tracker**
+**Problem Solved**: Decisions get made but never documented; compliance requirements slip through cracks
+
+**Features**:
+- **Decision Registry**: All decisions extracted from meetings stored in searchable database:
+  - Decision text
+  - Rationale
+  - Decision maker
+  - Date decided
+  - Meeting context (video link)
+  - Status: Implemented, Pending, Reversed
+  - Impact area (product, operations, strategy, etc.)
+- **Decision Reversals Alert**: If new meeting contradicts previous decision, flag it:
+  - "⚠️ This decision conflicts with [previous decision] made on [date]"
+  - Show both decisions side-by-side
+  - Require acknowledgment before proceeding
+- **Compliance Auto-Routing**: If meeting discusses:
+  - Legal terms → Route to Legal Department dashboard
+  - GDPR/privacy concerns → Route to Compliance Department
+  - Financial commitments → Route to Finance
+  - Create automatic compliance workflow tasks
+- **Audit Trail**: For regulated industries, maintain immutable record of all decisions with:
+  - Who was present
+  - What was decided
+  - Full meeting recording reference
+  - Cryptographic signature for tamper-proofing
+
+**Technical Implementation**:
+- API endpoints: `/recall/decisions/register`, `/recall/decisions/search`, `/recall/decisions/conflicts`, `/compliance/route`
+- Database schema: `decisions` table with fields: id, meeting_id, decision_text, decision_maker, decided_at, rationale, status, impact_area, video_timestamp, conflicts_with_decision_id
+- Department routing logic: Keyword/entity extraction → route to department-specific dashboards
+- Integration with existing Compliance Department workflows
+
+**Satisfaction Impact**: ⭐⭐⭐⭐ (Critical for regulated industries, prevents costly mistakes)
+
+---
+
+#### 5. **Multi-Meeting Intelligence Engine**
+**Problem Solved**: Insights are siloed per meeting; patterns/trends invisible
+
+**Features**:
+- **Strategic Theme Tracking**: Across all meetings, identify recurring topics:
+  - "Azure deployment" mentioned in 12 meetings this month
+  - "Budget constraints" mentioned by 8 different teams
+  - Show trend graphs: frequency over time, sentiment over time
+- **People Analytics**:
+  - Track individual contributions across meetings
+  - Identify subject matter experts (who speaks most about topic X)
+  - Engagement metrics: speaking time, sentiment, question frequency
+  - "At-risk" employee detection: declining engagement, negative sentiment trends
+- **Project Progress Aggregation**:
+  - If multiple meetings reference same project, aggregate:
+    - All action items related to project
+    - All decisions impacting project
+    - All risks identified
+    - Timeline of updates
+  - Auto-generate project status report from meetings
+- **Knowledge Graph**: Build connections between:
+  - People ↔ Topics
+  - Decisions ↔ Action Items
+  - Risks ↔ Mitigation Plans
+  - Meetings ↔ Projects
+  - Visualize as interactive graph
+- **Predictive Insights**:
+  - "Based on past meetings, this project typically takes 6 weeks to complete"
+  - "This type of decision usually requires 3 follow-up meetings"
+  - "When [person] raises this concern, it typically escalates to leadership"
+
+**Technical Implementation**:
+- API endpoints: `/analytics/themes`, `/analytics/people`, `/analytics/projects`, `/analytics/knowledge-graph`
+- Database schema: `themes` table, `people_analytics` table, `project_aggregations` table, `knowledge_graph_nodes` and `knowledge_graph_edges` tables
+- NLP topic modeling (Azure Cognitive Services or OpenAI embeddings)
+- Graph database (Neo4j) or graph queries in existing DB
+- Analytics dashboard UI component in `AssistantDashboard.jsx`
+- Time-series aggregation queries
+
+**Satisfaction Impact**: ⭐⭐⭐⭐⭐ (Executives love this; provides strategic visibility)
+
+---
+
+#### 6. **Automated Meeting Summaries with Smart Distribution**
+**Problem Solved**: Meeting summaries are generic; not tailored to recipient needs
+
+**Features**:
+- **Role-Specific Summaries**: Same meeting, different summaries for different roles:
+  - **For Executives**: High-level decisions, risks, budget impact
+  - **For Team Members**: Action items, next steps, dependencies
+  - **For Stakeholders**: Outcomes, timeline, deliverables
+  - **For Absent Invitees**: What you missed, what you need to do
+- **Customizable Templates**: Users can define what they want in their summaries:
+  - "Only send me decisions and action items assigned to me"
+  - "Include sentiment analysis of team morale"
+  - "Highlight any mentions of [keywords]"
+- **Scheduling Options**:
+  - Immediate (within 5 min of meeting end)
+  - Daily digest (all meetings from today)
+  - Weekly rollup (all meetings this week)
+- **Interactive Email**: Email includes:
+  - Inline video clips of key moments
+  - "Mark action item as complete" buttons
+  - "Add comment" inline feedback
+  - "Share with colleague" forwarding
+
+**Technical Implementation**:
+- API endpoints: `/recall/summary/generate`, `/recall/summary/send`, `/recall/summary/templates`
+- Email template engine (React Email or similar)
+- User preferences in `recall_settings` table
+- Scheduled job: Post-meeting trigger (5 min after meeting end)
+- Video embed in email (requires public video URLs or signed tokens)
+
+**Satisfaction Impact**: ⭐⭐⭐⭐⭐ (Already planned; critical for adoption)
+
+---
+
+### 🚀 TIER 2: MEDIUM-IMPACT, INNOVATIVE FEATURES
+
+#### 7. **Meeting Effectiveness Scoring**
+**Problem Solved**: No visibility into which meetings are productive vs. wasteful
+
+**Features**:
+- **Automated Scoring**: Rate each meeting 0-100 based on:
+  - Decisions made (higher = better)
+  - Action items created (moderate = good, too many = meeting should have been email)
+  - Participant engagement (speaking distribution, sentiment)
+  - On-time start/end
+  - Follow-through rate on previous action items
+- **Comparison Metrics**: Compare meeting scores to:
+  - Company average
+  - Team average
+  - Similar meeting types
+- **Recommendations**: AI suggests improvements:
+  - "This meeting could have been an email (no decisions made)"
+  - "Consider reducing attendees (low participation from 5 people)"
+  - "Meeting ran 30 min over; recommend stricter agenda"
+- **Meeting Debt Tracker**: Identify meetings that create more meetings:
+  - "This meeting spawned 3 follow-up meetings"
+  - Show cost: hours spent in meetings about this topic
+  - Recommend consolidation
+
+**Technical Implementation**:
+- Scoring algorithm in backend service
+- API endpoint: `/analytics/meeting-effectiveness/{meeting_id}`
+- Dashboard widget in `AssistantDashboard.jsx`
+- Database: `meeting_scores` table
+
+**Satisfaction Impact**: ⭐⭐⭐⭐ (Great for productivity-conscious teams)
+
+---
+
+#### 8. **Voice of Customer (VoC) Aggregation**
+**Problem Solved**: Customer feedback scattered across sales calls, support calls, product demos
+
+**Features**:
+- **Customer Mention Tracking**: Tag any meeting where customers/prospects mentioned:
+  - Customer name
+  - Feedback type: complaint, feature request, praise, churn risk
+  - Product area discussed
+  - Urgency level
+- **Aggregated Customer View**: For each customer, show:
+  - All meetings where mentioned
+  - Sentiment trend over time
+  - Feature requests they've made
+  - Pain points identified
+  - Account health score
+- **Product Feedback Pipeline**: Route customer feature requests to product/engineering:
+  - "Customer X requested feature Y in 3 separate calls this month"
+  - Auto-create product feedback ticket
+  - Show demand heatmap across all customers
+- **Churn Prevention**: Identify at-risk customers:
+  - Negative sentiment in recent calls
+  - Declining meeting frequency
+  - Unresolved issues from past meetings
+  - Auto-alert account manager
+
+**Technical Implementation**:
+- Customer entity extraction from transcripts
+- API endpoints: `/recall/customers/mentions`, `/recall/customers/{customer_id}/insights`
+- Database schema: `customer_mentions` table
+- Integration with CRM (via Composio: Salesforce, HubSpot, Dynamics)
+- Sentiment trend analysis
+
+**Satisfaction Impact**: ⭐⭐⭐⭐⭐ (Huge for B2B SaaS companies; prevents churn)
+
+---
+
+#### 9. **Contextual Meeting Bot Improvements**
+**Problem Solved**: Meeting bot is passive; doesn't assist during meeting
+
+**Features**:
+- **Real-Time Intervention** (future capability):
+  - If meeting goes off-topic for >10 min → suggest returning to agenda
+  - If decision contradicts previous decision → alert participants
+  - If action item assigned but no due date → prompt for timeline
+  - If complex topic discussed → suggest "Should I add this to next week's agenda?"
+- **Post-Meeting Instant Feedback**: Immediately after meeting:
+  - Survey participants: "Did this meeting achieve its goals?"
+  - "What should we do differently next time?"
+  - Aggregate feedback into meeting effectiveness score
+- **Bot Personalization**: Learn from each team's patterns:
+  - Adjust extraction templates based on what users actually use
+  - Prioritize insights based on what users click/share most
+  - Suppress irrelevant extractions
+
+**Technical Implementation**:
+- WebSocket connection for real-time meeting monitoring
+- Feedback collection API: `/recall/feedback/{meeting_id}`
+- Machine learning model for personalization (usage tracking)
+
+**Satisfaction Impact**: ⭐⭐⭐ (Nice-to-have; requires significant technical investment)
+
+---
+
+#### 10. **Onboarding & Training Library**
+**Problem Solved**: Institutional knowledge lost when employees leave; training is ad-hoc
+
+**Features**:
+- **Auto-Detect Training Sessions**: AI identifies onboarding/training meetings:
+  - Keywords: "how to", "let me show you", "tutorial", "onboarding"
+  - Speaker patterns: One person explaining, others listening
+- **Knowledge Base Auto-Population**:
+  - Extract step-by-step instructions
+  - Generate video tutorials from meeting recordings
+  - Create searchable FAQ from Q&A segments
+  - Tag by skill/tool/process
+- **Personalized Learning Paths**: For new hires:
+  - "Here are 12 training videos relevant to your role"
+  - Ordered by prerequisite dependencies
+  - Track completion, quiz on key concepts
+- **Just-In-Time Assistance**: When employee searches for help:
+  - "3 meetings discussed this topic, here are the key moments"
+  - Link to relevant video segments, transcripts, documentation
+
+**Technical Implementation**:
+- Training detection classifier (ML model or rule-based)
+- API endpoints: `/knowledge/training-sessions`, `/knowledge/search`
+- Database schema: `training_materials` table
+- Integration with LMS (via Composio: Workday, BambooHR)
+- Video chapter markers for navigation
+
+**Satisfaction Impact**: ⭐⭐⭐⭐ (Huge time saver for scaling teams)
+
+---
+
+### 🌟 TIER 3: FUTURE-FORWARD, EXPERIMENTAL FEATURES
+
+#### 11. **AI Meeting Coach**
+**Problem Solved**: People want to improve meeting skills but lack feedback
+
+**Features**:
+- **Personal Meeting Analytics**: For each user, track:
+  - Speaking time % (are you dominating or too quiet?)
+  - Interruption frequency (are you interrupting others?)
+  - Sentiment impact (do people react positively to your ideas?)
+  - Filler word usage ("um", "like", "you know")
+  - Question vs. statement ratio
+- **Private Coaching Tips**: After each meeting, privately send:
+  - "You spoke for 60% of the meeting; consider giving others more time"
+  - "You interrupted Sarah 3 times; be mindful of turn-taking"
+  - "Great job asking clarifying questions!"
+- **Benchmark Comparisons**: Compare to top performers in company
+- **Improvement Tracking**: Show progress over time
+
+**Technical Implementation**:
+- NLP analysis of speaking patterns
+- Private notification system (don't share with others)
+- Opt-in feature (privacy-sensitive)
+- API endpoint: `/recall/coaching/{user_id}`
+
+**Satisfaction Impact**: ⭐⭐⭐ (Niche appeal; great for leadership development programs)
+
+---
+
+#### 12. **Cross-Company Benchmarking (Anonymized)**
+**Problem Solved**: No visibility into how company compares to industry peers
+
+**Features**:
+- **Anonymized Aggregation**: Across all clients using platform:
+  - Average meetings per week by industry
+  - Average action item completion rate
+  - Common topics discussed
+  - Meeting effectiveness scores
+- **Industry Reports**: Quarterly reports showing:
+  - "Tech companies average 15 meetings/week; you're at 23"
+  - "Your action item completion rate (65%) is below industry average (78%)"
+  - "Top performers use these meeting practices..."
+- **Best Practice Recommendations**: AI suggests improvements based on high performers
+
+**Technical Implementation**:
+- Anonymized data aggregation pipeline
+- Opt-in program (clients must consent)
+- API endpoint: `/analytics/benchmarking`
+- Privacy-preserving analytics (differential privacy)
+
+**Satisfaction Impact**: ⭐⭐⭐ (Interesting for executives; requires trust/adoption)
+
+---
+
+#### 13. **Sentiment-Driven Alerts**
+**Problem Solved**: Team conflicts/morale issues go unnoticed until too late
+
+**Features**:
+- **Negative Sentiment Alerts**: If meeting has:
+  - Overall negative sentiment
+  - Specific individuals with negative sentiment
+  - Interpersonal conflict detected (speaker interruptions, negative language)
+  - → Alert manager/HR privately
+- **Team Health Dashboard**: Track team morale over time:
+  - Sentiment trends
+  - Engagement trends
+  - Burnout risk indicators (meeting overload, late-night meetings)
+- **Pulse Check Suggestions**: AI recommends:
+  - "Team sentiment declining; consider 1:1 check-ins"
+  - "High conflict in last 3 meetings; suggest team-building activity"
+
+**Technical Implementation**:
+- Advanced sentiment analysis (speaker-level)
+- Private alert system to managers
+- Ethical considerations: Privacy, consent, misuse prevention
+- API endpoint: `/analytics/team-health`
+
+**Satisfaction Impact**: ⭐⭐⭐⭐ (Very valuable for people managers; privacy concerns to address)
+
+---
+
+#### 14. **Integration with Sales/Marketing Workflows**
+**Problem Solved**: Sales calls don't integrate with CRM/marketing automation
+
+**Features**:
+- **Auto-Update CRM**: After sales call:
+  - Update opportunity stage based on conversation
+  - Add notes from key points
+  - Set follow-up tasks
+  - Log next steps
+- **Lead Scoring**: Analyze sales calls to score leads:
+  - High intent signals → increase score
+  - Objections raised → flag for nurturing
+  - Budget mentioned → update CRM field
+- **Marketing Campaign Triggers**: If customer mentions pain point:
+  - Add to relevant email nurture campaign
+  - Send case study addressing their concern
+  - Notify marketing of common objections
+- **Competitor Mention Tracking**: Track competitor references across sales calls:
+  - Which competitors mentioned most
+  - What features they highlight
+  - Win/loss patterns
+  - Competitive positioning insights
+
+**Technical Implementation**:
+- CRM integration via Composio (Salesforce, HubSpot, Pipedrive)
+- Marketing automation integration (Marketo, Mailchimp)
+- Entity extraction: competitor names, pain points, budget figures
+- API endpoints: `/recall/sales/crm-update`, `/recall/sales/lead-score`
+
+**Satisfaction Impact**: ⭐⭐⭐⭐⭐ (Massive ROI for sales teams; reduces manual data entry)
+
+---
+
+#### 15. **Legal/Contract Review Automation**
+**Problem Solved**: Legal discussions in meetings don't translate to contract updates
+
+**Features**:
+- **Contract Term Extraction**: If meeting discusses contract:
+  - Extract: pricing, SLA terms, termination clauses, data privacy requirements
+  - Auto-populate contract template
+  - Flag discrepancies with standard terms
+- **Legal Risk Flagging**: Identify when team commits to something risky:
+  - "You agreed to unlimited support; this may be unsustainable"
+  - "Data residency requirement conflicts with our infrastructure"
+  - Alert legal team for review
+- **Compliance Checklist**: Auto-generate compliance tasks:
+  - GDPR requirements mentioned → create DPA task
+  - Security requirements → create SOC 2 audit task
+
+**Technical Implementation**:
+- Legal entity extraction (terms, clauses, obligations)
+- Integration with Legal Department dashboard
+- Contract template auto-fill
+- API endpoint: `/recall/legal/extract-terms`
+
+**Satisfaction Impact**: ⭐⭐⭐⭐ (Huge for B2B companies with complex contracts)
+
+---
+
+## Cross-Department Integration Opportunities
+
+### Sales Department ↔ Transcription Agent
+**Data Flow**:
+- Sales calls automatically tagged in `AssistantAgent.jsx`
+- Key points extracted:
+  - Prospect pain points
+  - Competitor mentions
+  - Budget discussions
+  - Decision timeline
+- **Route to Sales Dashboard**:
+  - Enrich CRM with call insights
+  - Update opportunity stages
+  - Create follow-up tasks in outreach campaigns
+  - Feed competitive intelligence to sales team
+
+**Implementation**:
+- Add `department_tag` field to meetings (sales, internal, customer_success, etc.)
+- Create `/sales/call-insights` API endpoint
+- Display sales call analytics in `SalesDashboard.jsx`
+- Composio integration to push to Salesforce/HubSpot
+
+---
+
+### Marketing Department ↔ Transcription Agent
+**Data Flow**:
+- Customer calls reveal:
+  - Feature requests (product marketing input)
+  - Common objections (content marketing topics)
+  - Success stories (case study candidates)
+  - Brand perception (messaging effectiveness)
+- **Route to Marketing Dashboard**:
+  - Auto-generate content briefs from common questions
+  - Identify case study opportunities
+  - Track campaign effectiveness (did our messaging resonate?)
+  - Customer testimonial extraction
+
+**Implementation**:
+- Add `/marketing/voice-of-customer` API endpoint
+- Create `MarketingInsights.jsx` component
+- Integrate with content calendar (suggest blog topics based on customer questions)
+
+---
+
+### Legal Department ↔ Transcription Agent
+**Data Flow**:
+- Any meeting discussing:
+  - Contracts, terms, obligations
+  - Compliance requirements (GDPR, HIPAA, SOC 2)
+  - Intellectual property
+  - Risk/liability
+- **Route to Legal Dashboard**:
+  - Auto-create legal review tasks
+  - Flag compliance gaps
+  - Extract contractual commitments for tracking
+
+**Implementation**:
+- Legal keyword detection ("contract", "NDA", "liability", "data privacy")
+- Create `/legal/flagged-meetings` API endpoint
+- Add alerts in `LegalDashboard.jsx`
+
+---
+
+### Compliance Department ↔ Transcription Agent
+**Data Flow**:
+- Meetings mentioning regulatory requirements:
+  - GDPR, CCPA, HIPAA compliance
+  - Internal policy violations
+  - Security incidents
+- **Route to Compliance Dashboard**:
+  - Auto-create compliance workflow tasks
+  - Track remediation actions
+  - Generate audit trails
+
+**Implementation**:
+- Compliance risk scoring for meetings
+- Create `/compliance/risk-assessment` API endpoint
+- Integration with existing compliance workflows in `ComplianceDashboard.jsx`
+
+---
+
+### Research Department ↔ Transcription Agent
+**Data Flow**:
+- Competitor mentions across all meetings
+- Market trends discussed
+- Customer research insights
+- Product feedback patterns
+- **Route to Research Dashboard**:
+  - Competitive intelligence aggregation
+  - Market trend identification
+  - Customer research synthesis
+
+**Implementation**:
+- Entity extraction for competitors, market trends
+- Create `/research/competitive-intelligence` API endpoint
+- Display insights in `ResearchDashboard.jsx`
+
+---
+
+### Executive Assistant ↔ All Departments
+**Data Flow**:
+- Executive meetings often impact multiple departments
+- Decisions made by leadership cascade down
+- **Route Strategically**:
+  - Financial decisions → Finance
+  - Product roadmap changes → Product/Engineering
+  - Go-to-market strategy → Sales/Marketing
+  - Risk discussions → Legal/Compliance
+
+**Implementation**:
+- Multi-department tagging system
+- Executive decision registry with impact tracking
+- Auto-notification to relevant department heads
+
+---
+
+## Technical Architecture Additions
+
+### New Database Tables
+
+```sql
+-- Action Items with full context
+CREATE TABLE action_items (
+    id UUID PRIMARY KEY,
+    meeting_id UUID REFERENCES meetings(id),
+    task TEXT NOT NULL,
+    assignee_email VARCHAR(255),
+    assignee_user_id UUID,
+    due_date TIMESTAMP,
+    priority VARCHAR(20), -- high, medium, low
+    status VARCHAR(20), -- not_started, in_progress, blocked, completed
+    created_at TIMESTAMP DEFAULT NOW(),
+    completed_at TIMESTAMP,
+    video_timestamp_start INT, -- seconds
+    video_timestamp_end INT, -- seconds
+    parent_decision_id UUID REFERENCES decisions(id),
+    completion_proof TEXT, -- link to deliverable or note
+    reminder_sent_at TIMESTAMP[],
+    escalated_at TIMESTAMP,
+    external_task_id VARCHAR(255), -- if created in Jira/Asana
+    external_platform VARCHAR(50) -- jira, asana, monday, etc.
+);
+
+-- Decisions registry
+CREATE TABLE decisions (
+    id UUID PRIMARY KEY,
+    meeting_id UUID REFERENCES meetings(id),
+    decision_text TEXT NOT NULL,
+    decision_maker VARCHAR(255),
+    decided_at TIMESTAMP,
+    rationale TEXT,
+    status VARCHAR(20), -- implemented, pending, reversed
+    impact_area VARCHAR(50), -- product, operations, strategy, finance, etc.
+    video_timestamp INT,
+    conflicts_with_decision_id UUID REFERENCES decisions(id),
+    reversal_reason TEXT,
+    department_tags VARCHAR(50)[] -- {sales, marketing, legal}
+);
+
+-- Multi-meeting themes
+CREATE TABLE themes (
+    id UUID PRIMARY KEY,
+    theme_name VARCHAR(255) UNIQUE,
+    first_mentioned_at TIMESTAMP,
+    last_mentioned_at TIMESTAMP,
+    mention_count INT DEFAULT 0,
+    sentiment_trend JSONB, -- {date: sentiment_score}
+    related_meetings UUID[], -- array of meeting IDs
+    top_speakers VARCHAR(255)[], -- who talks about this most
+    keywords TEXT[]
+);
+
+-- Meeting preparation
+CREATE TABLE meeting_prep (
+    id UUID PRIMARY KEY,
+    meeting_id UUID REFERENCES meetings(id),
+    briefing_sent_at TIMESTAMP,
+    briefing_content JSONB,
+    questionnaire_responses JSONB, -- {user_id: {question: answer}}
+    suggested_agenda JSONB,
+    participants_prepared VARCHAR(255)[], -- user IDs who reviewed briefing
+    context_documents UUID[] -- references to uploaded docs
+);
+
+-- Video segments for quick access
+CREATE TABLE video_segments (
+    id UUID PRIMARY KEY,
+    meeting_id UUID REFERENCES meetings(id),
+    segment_type VARCHAR(50), -- instruction, decision, action, risk, highlight
+    start_timestamp INT, -- seconds
+    end_timestamp INT, -- seconds
+    transcript_text TEXT,
+    keywords TEXT[],
+    thumbnail_url VARCHAR(500),
+    speaker VARCHAR(255),
+    importance_score FLOAT -- 0-1, for ranking highlights
+);
+
+-- Customer mentions (VoC)
+CREATE TABLE customer_mentions (
+    id UUID PRIMARY KEY,
+    meeting_id UUID REFERENCES meetings(id),
+    customer_name VARCHAR(255),
+    customer_id VARCHAR(255), -- CRM ID
+    feedback_type VARCHAR(50), -- complaint, feature_request, praise, churn_risk
+    product_area VARCHAR(100),
+    urgency VARCHAR(20), -- critical, high, medium, low
+    sentiment FLOAT, -- -1 to 1
+    video_timestamp INT,
+    transcript_snippet TEXT,
+    routed_to_department VARCHAR(50),
+    actioned BOOLEAN DEFAULT FALSE
+);
+
+-- Meeting effectiveness scores
+CREATE TABLE meeting_scores (
+    id UUID PRIMARY KEY,
+    meeting_id UUID REFERENCES meetings(id),
+    overall_score INT, -- 0-100
+    decisions_made_count INT,
+    action_items_count INT,
+    participant_engagement_score FLOAT,
+    on_time BOOLEAN,
+    follow_through_rate FLOAT, -- % of action items from prev meetings completed
+    recommendations TEXT[],
+    calculated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Training materials auto-generated
+CREATE TABLE training_materials (
+    id UUID PRIMARY KEY,
+    meeting_id UUID REFERENCES meetings(id),
+    title VARCHAR(255),
+    description TEXT,
+    skill_tags VARCHAR(100)[],
+    difficulty_level VARCHAR(20), -- beginner, intermediate, advanced
+    video_segments UUID[], -- references to video_segments table
+    step_by_step_guide JSONB,
+    quiz_questions JSONB,
+    completion_count INT DEFAULT 0,
+    average_rating FLOAT
+);
+
+-- Department routing log
+CREATE TABLE department_routing (
+    id UUID PRIMARY KEY,
+    meeting_id UUID REFERENCES meetings(id),
+    source_department VARCHAR(50),
+    target_department VARCHAR(50),
+    routing_reason TEXT,
+    routed_at TIMESTAMP DEFAULT NOW(),
+    routing_data JSONB, -- extracted insights to pass along
+    actioned BOOLEAN DEFAULT FALSE,
+    action_taken TEXT
+);
+```
+
+---
+
+### New API Endpoints
+
+#### Action Items
+- `POST /recall/action-items/create` - Create action item from meeting
+- `GET /recall/action-items/list?user_id={id}&status={status}` - List user's action items
+- `PATCH /recall/action-items/{id}/update` - Update status/completion
+- `POST /recall/action-items/remind` - Send reminder for overdue items
+- `GET /recall/action-items/analytics` - Dashboard metrics
+
+#### Meeting Preparation
+- `POST /recall/prep/briefing/{meeting_id}` - Generate briefing pack
+- `POST /recall/prep/questionnaire/{meeting_id}` - Send pre-meeting questions
+- `GET /recall/prep/agenda-suggest/{meeting_id}` - AI-generated agenda
+- `GET /recall/prep/status/{meeting_id}` - Who's prepared, who's not
+
+#### Video Intelligence
+- `GET /recall/video/{meeting_id}/segment?start={sec}&end={sec}` - Get video clip
+- `GET /recall/video/search?meeting_id={id}&query={text}` - Search within video
+- `POST /recall/video/highlights/{meeting_id}` - Generate highlight reel
+- `GET /recall/video/chapters/{meeting_id}` - Get chapter markers
+
+#### Decisions
+- `POST /recall/decisions/register` - Register decision from meeting
+- `GET /recall/decisions/search?query={text}` - Search decisions
+- `GET /recall/decisions/conflicts/{decision_id}` - Check for conflicts
+- `GET /recall/decisions/audit-trail/{decision_id}` - Full history
+
+#### Multi-Meeting Analytics
+- `GET /analytics/themes` - Recurring themes across meetings
+- `GET /analytics/people/{user_id}` - Individual analytics
+- `GET /analytics/projects/{project_name}` - Project-specific aggregation
+- `GET /analytics/knowledge-graph` - Relationship graph data
+
+#### Cross-Department
+- `POST /routing/route-to-department` - Route meeting insights to department
+- `GET /sales/call-insights?date_range={range}` - Sales-specific insights
+- `GET /marketing/voice-of-customer` - Customer feedback aggregation
+- `GET /legal/flagged-meetings` - Meetings needing legal review
+- `GET /compliance/risk-assessment` - Compliance-flagged meetings
+- `GET /research/competitive-intelligence` - Competitor mentions
+
+#### Customer Intelligence
+- `GET /recall/customers/mentions?customer_id={id}` - All mentions of customer
+- `GET /recall/customers/{id}/insights` - Aggregated customer view
+- `POST /recall/customers/alert-churn-risk` - Flag at-risk customers
+
+#### Training & Knowledge
+- `GET /knowledge/training-sessions` - Auto-detected training meetings
+- `POST /knowledge/create-tutorial/{meeting_id}` - Convert meeting to tutorial
+- `GET /knowledge/search?query={text}` - Search knowledge base
+
+---
+
+### Frontend Components to Build
+
+#### New Pages
+1. **`ActionItemsDashboard.jsx`** - Unified action item tracker
+2. **`DecisionRegistry.jsx`** - Searchable decision database
+3. **`MeetingPrepWizard.jsx`** - Pre-meeting preparation flow
+4. **`VideoLibrary.jsx`** - Searchable video segment library
+5. **`ThemesAnalytics.jsx`** - Multi-meeting intelligence dashboard
+6. **`CustomerInsights.jsx`** - VoC aggregation view
+7. **`TrainingLibrary.jsx`** - Auto-generated training materials
+
+#### Enhanced Existing Components
+1. **`MeetingDetailsModal.jsx`** - Add:
+   - Video player with timestamp seeking
+   - Clickable instruction cards
+   - Action item creation inline
+   - Decision conflict warnings
+   - Department routing buttons
+
+2. **`AssistantAgent.jsx`** - Add:
+   - Filter by department tags
+   - Meeting effectiveness scores
+   - Quick actions: "Prepare for this meeting", "Create tutorial"
+
+3. **`AssistantDashboard.jsx`** - Add:
+   - Action item completion metrics
+   - Decision velocity tracking
+   - Meeting effectiveness trends
+   - Cross-department routing activity
+
+#### New Shared Components
+1. **`VideoPlayer.jsx`** - Smart video player with:
+   - Timestamp-based seeking
+   - Chapter markers
+   - Transcript sync
+   - Clip creation tools
+
+2. **`ActionItemCard.jsx`** - Action item display with:
+   - Status updates
+   - Video context link
+   - Assignee management
+   - Due date tracking
+
+3. **`DecisionCard.jsx`** - Decision display with:
+   - Conflict warnings
+   - Impact area tags
+   - Video reference
+   - Status tracking
+
+4. **`MeetingPrep.jsx`** - Briefing pack display:
+   - Previous meeting summaries
+   - Open action items
+   - Suggested agenda
+   - Context documents
+
+---
+
+## Implementation Phases
+
+### 🚀 PHASE 1: Foundation (Weeks 1-4)
+**Goal**: Core infrastructure for agentic features
+
+**Features**:
+1. ✅ Automated Email Summaries (already planned)
+2. ✅ Video Timestamp Linking (already planned)
+3. Action Item Database & API
+4. Decision Registry Database & API
+5. Video Segment Storage & API
+6. Department Routing Logic
+
+**Database Migrations**:
+- Create `action_items`, `decisions`, `video_segments`, `department_routing` tables
+
+**API Development**:
+- `/recall/action-items/*` endpoints
+- `/recall/decisions/*` endpoints
+- `/recall/video/*` endpoints
+- `/routing/*` endpoints
+
+**Frontend**:
+- Enhanced `MeetingDetailsModal.jsx` with clickable instructions + video player
+- Basic `ActionItemsDashboard.jsx` for tracking tasks
+- `VideoPlayer.jsx` component with timestamp seeking
+
+**Testing**:
+- Unit tests for new API endpoints
+- Integration tests for video timestamp mapping
+- E2E tests for action item creation flow
+
+**Estimated Complexity**: MEDIUM-HIGH
+**Dependencies**: Video storage solution (Azure Media Services), email service (SendGrid)
+
+---
+
+### 🚀 PHASE 2: Intelligence Layer (Weeks 5-8)
+**Goal**: Multi-meeting insights and cross-department routing
+
+**Features**:
+1. Meeting Preparation Agent
+2. Multi-Meeting Theme Tracking
+3. Customer Mention Tracking (VoC)
+4. Cross-Department Auto-Routing
+
+**Database Migrations**:
+- Create `meeting_prep`, `themes`, `customer_mentions` tables
+
+**API Development**:
+- `/recall/prep/*` endpoints
+- `/analytics/themes` endpoints
+- `/recall/customers/*` endpoints
+- `/sales/call-insights`, `/marketing/voice-of-customer` endpoints
+
+**Frontend**:
+- `MeetingPrepWizard.jsx` - Briefing pack generation UI
+- `ThemesAnalytics.jsx` - Multi-meeting dashboard
+- `CustomerInsights.jsx` - VoC aggregation
+- Enhanced department dashboards with routed insights
+
+**Integrations**:
+- Composio CRM integration (Salesforce, HubSpot)
+- Email automation for prep briefings
+- Calendar API for upcoming meeting detection
+
+**Testing**:
+- Test briefing pack generation accuracy
+- Validate theme detection across meetings
+- E2E test for cross-department routing
+
+**Estimated Complexity**: MEDIUM
+**Dependencies**: Phase 1 completion, Composio integrations
+
+---
+
+### 🚀 PHASE 3: Automation & Proactivity (Weeks 9-12)
+**Goal**: Autonomous agent actions without user input
+
+**Features**:
+1. Intelligent Action Item Orchestration (full implementation)
+   - Auto-create tasks in external tools (Jira, Asana)
+   - Smart reminders with context
+   - Escalation for overdue items
+2. Meeting Effectiveness Scoring
+3. Decision Conflict Detection
+4. Onboarding & Training Library
+
+**Database Migrations**:
+- Create `meeting_scores`, `training_materials` tables
+- Add conflict detection fields to `decisions`
+
+**API Development**:
+- `/recall/action-items/remind` with escalation logic
+- `/analytics/meeting-effectiveness` endpoints
+- `/recall/decisions/conflicts` detection
+- `/knowledge/*` endpoints for training materials
+
+**Frontend**:
+- `DecisionRegistry.jsx` with conflict warnings
+- `TrainingLibrary.jsx` for auto-generated tutorials
+- Meeting effectiveness scores in `AssistantDashboard.jsx`
+
+**Scheduled Jobs**:
+- Daily action item reminder check (cron job)
+- Weekly meeting effectiveness report
+- Conflict detection on new decisions
+
+**Integrations**:
+- Composio task manager integration (Jira, Asana, Monday)
+- Slack/Teams notifications for reminders
+
+**Testing**:
+- Test reminder scheduling and escalation
+- Validate conflict detection logic
+- E2E test for training material generation
+
+**Estimated Complexity**: HIGH
+**Dependencies**: Phase 2 completion, Composio task integrations
+
+---
+
+### 🚀 PHASE 4: Advanced Intelligence (Weeks 13-16)
+**Goal**: Predictive and experimental features
+
+**Features**:
+1. Sentiment-Driven Alerts
+2. Sales/Marketing Workflow Integration (full)
+3. Legal/Compliance Automation
+4. AI Meeting Coach (experimental)
+
+**Database Migrations**:
+- Add sentiment tracking tables
+- Legal/compliance flagging tables
+
+**API Development**:
+- `/analytics/team-health` for sentiment alerts
+- `/recall/legal/extract-terms` for contract automation
+- `/recall/coaching/{user_id}` for personal analytics
+
+**Frontend**:
+- Team health dashboard for managers
+- Legal review queue in `LegalDashboard.jsx`
+- Private coaching insights page
+
+**Integrations**:
+- Marketing automation (Marketo, Mailchimp)
+- Legal document systems
+- HR systems for team health alerts
+
+**Testing**:
+- Validate sentiment analysis accuracy
+- Test legal term extraction
+- Privacy/security review for coaching features
+
+**Estimated Complexity**: HIGH
+**Dependencies**: Phase 3 completion, advanced NLP models
+
+---
+
+## Risks & Mitigation
+
+### HIGH RISKS
+
+#### 1. **Video Storage Costs**
+- **Risk**: Storing full meeting recordings + segments could be expensive at scale
+- **Mitigation**:
+  - Use tiered storage (hot for recent, cold for old)
+  - Offer configurable retention policies
+  - Compress videos aggressively
+  - Explore Azure Media Services reserved capacity pricing
+
+#### 2. **Privacy & Compliance**
+- **Risk**: Recording meetings raises GDPR, consent, and workplace privacy concerns
+- **Mitigation**:
+  - Explicit opt-in for recording
+  - Clear privacy policy and consent forms
+  - Data residency options (EU, US, etc.)
+  - Anonymization options for sensitive meetings
+  - Admin controls to disable recording for certain meeting types
+  - SOC 2 / ISO 27001 compliance for platform
+
+#### 3. **AI Extraction Accuracy**
+- **Risk**: AI might miss critical action items or misinterpret decisions
+- **Mitigation**:
+  - Human-in-the-loop review for critical meetings
+  - Confidence scores on extractions
+  - Allow users to correct/edit AI output
+  - Continuous model improvement based on corrections
+  - Fallback to human review if confidence < threshold
+
+#### 4. **Integration Complexity**
+- **Risk**: 100+ external tool integrations (CRM, task managers, calendars) could be fragile
+- **Mitigation**:
+  - Use Composio abstraction layer (already in place)
+  - Graceful degradation if integration fails
+  - Retry logic with exponential backoff
+  - Admin dashboard to monitor integration health
+  - Clear user communication when integrations break
+
+---
+
+### MEDIUM RISKS
+
+#### 5. **User Adoption**
+- **Risk**: Features too complex; users don't understand value
+- **Mitigation**:
+  - Onboarding wizard showing key features
+  - "Quick wins" highlighted first (email summaries, video clips)
+  - Progressive disclosure: Don't overwhelm with all features at once
+  - Usage analytics to identify underused features
+  - In-app tutorials and tooltips
+
+#### 6. **Performance at Scale**
+- **Risk**: Multi-meeting analytics queries could be slow with 1000s of meetings
+- **Mitigation**:
+  - Database indexing on frequently queried fields
+  - Caching layer (Redis) for aggregated analytics
+  - Pagination on all list endpoints
+  - Background jobs for heavy computations
+  - Query optimization and explain plans
+
+#### 7. **Notification Fatigue**
+- **Risk**: Too many automated emails/reminders annoy users
+- **Mitigation**:
+  - User preferences for notification frequency
+  - Digest mode (daily/weekly rollups instead of immediate)
+  - Smart batching (combine related notifications)
+  - Unsubscribe options
+  - Analytics on notification engagement (open rates, clicks)
+
+---
+
+### LOW RISKS
+
+#### 8. **Cost of AI Processing**
+- **Risk**: LLM API calls for extraction could be expensive
+- **Mitigation**:
+  - Already mitigated by existing infrastructure
+  - Monitor cost per meeting and set budgets
+  - Use smaller models for simple extractions
+  - Batch processing where possible
+
+#### 9. **Video Player Compatibility**
+- **Risk**: Video player might not work in all browsers/devices
+- **Mitigation**:
+  - Use battle-tested library (React Player, Video.js)
+  - Fallback to download if player fails
+  - Mobile-responsive design
+  - Cross-browser testing (Chrome, Firefox, Safari, Edge)
+
+---
+
+## Success Metrics
+
+### North Star Metric
+**Action Item Completion Rate**: % of action items from meetings that get completed by due date
+
+**Target**: Increase from baseline (measure first) to 80%+ within 6 months
+
+---
+
+### Key Performance Indicators (KPIs)
+
+#### User Engagement
+- **Meeting Preparation Usage**: % of meetings where users review briefing pack
+  - Target: 60%+ within 3 months
+- **Video Segment Views**: Average video clips watched per meeting
+  - Target: 3+ clips per meeting
+- **Email Summary Open Rate**: % of automated emails opened
+  - Target: 70%+ open rate
+
+#### Productivity Impact
+- **Action Item Creation Rate**: Average action items created per meeting
+  - Target: 3-5 per meeting (not too few, not too many)
+- **Time to Action**: Average hours between meeting end and action item creation
+  - Target: < 1 hour (ideally immediate)
+- **Decision Velocity**: Average decisions made per week
+  - Track trend upward
+
+#### Cross-Department Adoption
+- **Routing Accuracy**: % of auto-routed insights marked as relevant by receiving department
+  - Target: 80%+
+- **Department Engagement**: % of departments actively using routed insights
+  - Target: All 6 departments within 6 months
+
+#### Customer Satisfaction
+- **NPS for Transcription Features**: Net Promoter Score
+  - Target: 50+ (world-class)
+- **Feature Adoption**: % of active users using advanced features (not just basic transcription)
+  - Target: 40%+ using action items, 30%+ using video clips, 20%+ using prep agent
+
+#### Business Impact
+- **Meeting ROI**: Calculated value of time saved vs. cost of platform
+  - Target: 10x ROI (for every $1 spent, $10 saved in productivity)
+- **Reduction in Meeting Time**: Average meeting duration decrease
+  - Target: 10-15% reduction (more focused meetings)
+- **Churn Prevention**: % of at-risk customers identified and saved via VoC alerts
+  - Target: 25%+ churn reduction
+
+---
+
+## Go-to-Market Strategy
+
+### Positioning
+**"Turn Every Meeting into Actionable Intelligence"**
+
+**Key Messages**:
+1. **For Executives**: "See the strategic themes across your entire organization"
+2. **For Managers**: "Never let action items fall through the cracks again"
+3. **For Individual Contributors**: "Spend less time in meetings, more time doing"
+4. **For Sales Teams**: "Turn every call into CRM-ready insights"
+5. **For Compliance/Legal**: "Automatic audit trails and risk detection"
+
+### Pricing Tiers (Suggestion)
+
+#### Basic Tier (Current)
+- Meeting transcription
+- Basic extraction (summaries, action items)
+- 30-day retention
+
+#### Professional Tier (NEW)
+- Everything in Basic
+- **Video timestamp linking**
+- **Automated email summaries**
+- **Action item tracking**
+- **Decision registry**
+- **90-day retention**
+- +$20/user/month
+
+#### Enterprise Tier (NEW)
+- Everything in Professional
+- **Meeting preparation agent**
+- **Multi-meeting intelligence**
+- **Cross-department routing**
+- **Customer insights (VoC)**
+- **Unlimited retention**
+- **Custom integrations**
+- **Priority support**
+- +$50/user/month (or custom pricing)
+
+### Launch Sequence
+
+**Month 1-2 (Phase 1)**:
+- Soft launch to beta customers (10-20 companies)
+- Focus on email summaries + video clips (high-impact, easy to understand)
+- Gather feedback, iterate quickly
+
+**Month 3-4 (Phase 2)**:
+- Public launch of Professional Tier
+- Case studies from beta customers
+- Content marketing: "How [Company X] reduced meeting time by 20%"
+
+**Month 5-6 (Phase 3)**:
+- Launch Enterprise Tier
+- Target specific verticals: SaaS companies (sales integration), regulated industries (compliance)
+- Webinars showcasing advanced features
+
+**Month 7+ (Phase 4)**:
+- Continuous improvement based on usage data
+- Expand integrations based on customer requests
+- Build API for custom workflows
+
+---
+
+## Open Questions for User
+
+1. **Video Storage**: Do you have preferred video hosting (Azure Media Services, AWS S3 + CloudFront, Vimeo API)? What's current setup for meeting recordings?
+
+2. **External Integrations**: Which CRM/task management tools are highest priority for integration? (Salesforce, HubSpot, Jira, Asana, Monday?)
+
+3. **Privacy Stance**: How aggressive should we be with features like sentiment alerts, AI coaching? Any red lines?
+
+4. **Department Priority**: Which department (Sales, Marketing, Legal, Compliance, Research) should we prioritize for cross-department routing in Phase 2?
+
+5. **Pricing Strategy**: Should advanced features be tiered pricing, or include for all users to drive adoption?
+
+6. **Timeline Constraints**: Any hard deadlines or events (e.g., customer commitments, conferences) that affect phasing?
+
+7. **Resource Availability**: How many developers can work on this? Affects timeline.
+
+8. **Existing Video Infrastructure**: Do meetings already record video, or just audio? Affects video clip feasibility.
+
+---
+
+## Next Steps
+
+Once you approve this plan (or request modifications), I will:
+
+1. **Refine Priorities**: Based on your feedback, finalize which features to build in which order
+2. **Technical Spec**: Create detailed technical specifications for Phase 1 features
+3. **Database Migrations**: Write SQL migration scripts for new tables
+4. **API Contract**: Define exact request/response formats for new endpoints
+5. **UI Mockups**: (Optional) Sketch key UI components if helpful
+6. **Begin Implementation**: Start with Phase 1, following TDD workflow
+
+---
+
+## Summary
+
+This plan transforms the transcription agent from a **passive recorder** into an **autonomous intelligence hub** that:
+
+✅ **Drives Accountability**: Action items auto-created, tracked, and escalated
+✅ **Prevents Information Loss**: Decisions registered, conflicts detected, knowledge preserved
+✅ **Saves Time**: Meeting prep automation, video clip navigation, smart summaries
+✅ **Enables Strategy**: Multi-meeting analytics, theme tracking, predictive insights
+✅ **Integrates Seamlessly**: Cross-department routing, CRM sync, task automation
+✅ **Delights Users**: Video clip discovery, training library, coaching insights
+
+**Estimated Total Timeline**: 16 weeks (4 months) for full implementation of all 4 phases
+
+**Immediate High-Impact Features** (Phase 1, 4 weeks):
+1. ✅ Automated email summaries
+2. ✅ Video timestamp linking with clickable instructions
+3. 🆕 Action item dashboard with tracking
+4. 🆕 Decision registry with conflict detection
+5. 🆕 Cross-department routing
+
+**WAITING FOR YOUR CONFIRMATION**:
+- Approve this plan to proceed?
+- Request modifications?
+- Prioritize specific features?
+- Answer open questions above?

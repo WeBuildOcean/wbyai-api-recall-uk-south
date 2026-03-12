@@ -52,13 +52,28 @@ async def main(req: func.HttpRequest) -> func.HttpResponse:
             )
             
         except Exception as e:
-            # Settings not found - return 404
+            # Settings not found - return defaults so frontend can render
             if "NotFound" in str(e):
-                logger.info(f"No settings found for user {user_id}")
-                
+                logger.info(f"No settings found for user {user_id}, returning defaults")
+
+                default_doc = {
+                    "id": user_id,
+                    "user_id": user_id,
+                    "client_id": client_id,
+                    "settings": {
+                        "email_intelligence": {
+                            "enabled": False,
+                            "scan_frequency_hours": 12,
+                            "mail_read_consented": False
+                        }
+                    },
+                    "created_at": None,
+                    "updated_at": None
+                }
+
                 return func.HttpResponse(
-                    json.dumps({"error": "Settings not found"}),
-                    status_code=404,
+                    json.dumps(default_doc),
+                    status_code=200,
                     mimetype="application/json"
                 )
             else:
